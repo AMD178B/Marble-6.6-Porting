@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config MI_DCVS_ARBI
+	bool "Marble DDR sampling arbitration"
+	depends on ARCH_QCOM && ARM64 && SMP && SYSFS
+	depends on QCOM_MEMLAT != n && QCOM_DCVS != n && QCOM_PMU_LIB != n
+	help
+	  Build the Xiaomi DDR policy into the kernel. QCOM_MEMLAT can be a
+	  module: it owns the counters and passes value snapshots to the policy.
+	  With no valid pair of samples the Qualcomm vote remains unchanged.
+	  Only DDR sampling monitors are adjusted, by at most one map row.
+	  The enable and partial mode switches live under dcvs_arbi/ddr on
+	  the CPU bus. Existing minimum and maximum votes still apply.
+	  If unsure, say N.

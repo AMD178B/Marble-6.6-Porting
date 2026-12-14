@@ -59,6 +59,8 @@ def build():
     subprocess.run(base + ["olddefconfig"], check=True)
     actual = set((out / ".config").read_text().splitlines())
     required = {"CONFIG_LTO_CLANG_THIN=y", "CONFIG_LTO_CLANG=y", "CONFIG_CFI_CLANG=y",
+                "CONFIG_MI_DCVS_ARBI=y", "CONFIG_QCOM_MEMLAT=m",
+                "CONFIG_QCOM_DCVS=m", "CONFIG_QCOM_PMU_LIB=m",
                 "CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE=m", "CONFIG_SCHED_WALT=m",
                 "# CONFIG_LTO_NONE is not set", "# CONFIG_KSU is not set"}
     if required - actual:
@@ -66,6 +68,18 @@ def build():
     if "CONFIG_QCOM_HYP_CORE_CTL=y" not in actual:
         print("::warning::Haven hyp_core_ctl unavailable on this tree. WALT core_ctl only.", flush=True)
     subprocess.run(base + ["Image", "modules"], check=True)
+    # The built-in policy must never depend on the modular sampling driver.
+    exports = {row[1]: row[2:4] for row in
+               (line.split() for line in (out / "Module.symvers").read_text().splitlines())
+               if len(row) >= 4}
+    for name, owner in (("memlat_get_mi_cpu_stats", "drivers/soc/qcom/dcvs/memlat"),
+                        ("mi_dcvs_arbi_step", "vmlinux")):
+        if exports.get(name) != [owner, "EXPORT_SYMBOL_GPL"]:
+            raise ValueError(f"{name}: unexpected provider {exports.get(name)}")
+    memlat = out / "drivers/soc/qcom/dcvs/memlat.ko"
+    imports = subprocess.check_output(["llvm-nm", "-u", memlat], text=True).split()
+    if "mi_dcvs_arbi_step" not in imports:
+        raise ValueError("memlat.ko does not reference the MI policy")
     # Goodix is built out of tree. modpost cannot infer this user during the
     # in-tree TRIM_UNUSED_KSYMS pass, so also keep the export in the whitelist.
     if not any(line.split()[1:2] == ["xiaomi_touch_notify_double_tap"]

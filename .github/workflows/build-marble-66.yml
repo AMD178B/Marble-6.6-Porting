@@ -3,7 +3,7 @@ name: Marble 6.6 ThinLTO
 on:
   workflow_dispatch:
   push:
-    branches: [feat/corectl-thinlto]
+    branches: [feat/corectl-thinlto, feat/mihw-safe-port]
 
 permissions:
   contents: read

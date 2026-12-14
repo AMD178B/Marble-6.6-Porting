@@ -2831,6 +2831,7 @@ memcpy
 memcpy_and_pad
 memdup_user
 memdup_user_nul
+memlat_get_mi_cpu_stats
 memmove
 memory_block_size_bytes
 memory_read_from_buffer
@@ -2883,6 +2884,7 @@ mhi_sync_power_up
 mhi_unprepare_after_power_down
 mhi_unprepare_from_transfer
 mhi_unregister_controller
+mi_dcvs_arbi_step
 migrate_swap
 mii_check_media
 mii_ethtool_get_link_ksettings

@@ -1,0 +1,228 @@
+--- a/drivers/Kconfig
++++ b/drivers/Kconfig
+@@ -243,6 +243,8 @@
+ 
+ source "drivers/cdx/Kconfig"
+ 
++source "drivers/mihw/Kconfig"
++
+ source "drivers/kernelsu/Kconfig"
+ 
+ endmenu
+--- a/drivers/Makefile
++++ b/drivers/Makefile
+@@ -200,4 +200,5 @@
+ 
+ obj-$(CONFIG_S390)		+= s390/
+ 
++obj-$(CONFIG_MI_DCVS_ARBI)	+= mihw/
+ obj-$(CONFIG_KSU)		+= kernelsu/
+--- a/drivers/soc/qcom/dcvs/memlat.c
++++ b/drivers/soc/qcom/dcvs/memlat.c
+@@ -27,6 +27,13 @@
+ #include <linux/mutex.h>
+ #include <linux/cpu.h>
+ #include <linux/spinlock.h>
++#ifdef CONFIG_MI_DCVS_ARBI
++#include <linux/lockdep.h>
++#include <linux/mihw_memlat.h>
++#include <linux/percpu.h>
++#include <linux/seqlock.h>
++#include <linux/timekeeping.h>
++#endif
+ #include <trace/hooks/sched.h>
+ #include <soc/qcom/dcvs.h>
+ #include <soc/qcom/pmu_lib.h>
+@@ -827,6 +834,136 @@
+ 	return mem_khz;
+ }
+ 
++#ifdef CONFIG_MI_DCVS_ARBI
++/*
++ * The hrtimer already holds all ctrs_lock instances with IRQs off. Serialize
++ * the complete sweep, not individual counters. Readers never take one of
++ * those locks or follow a devm allocation across probe failure/unbind.
++ */
++static seqcount_t mi_seq = SEQCNT_ZERO(mi_seq);
++
++struct mi_window {
++	struct mi_memlat_cpu_stats pair;
++	u64 timestamp;
++	u64 lifetime;
++	bool valid;
++};
++
++static DEFINE_PER_CPU(struct mi_window, mi_windows);
++
++static void mi_publish(unsigned int cpu, struct cpu_stats *stats, s64 us, u64 now)
++{
++	struct mi_window *w = &per_cpu(mi_windows, cpu);
++	struct mi_memlat_cpu_stats *p = &w->pair;
++	struct memlat_group *ddr = memlat_data->groups[DCVS_DDR];
++	const struct cpu_ctrs *d = &stats->delta;
++	u64 cycles = d->common_ctrs[CYC_IDX];
++	u64 stalls = d->common_ctrs[BE_STALL_IDX];
++	u64 lifetime = 2ULL * READ_ONCE(memlat_data->sample_ms) * NSEC_PER_MSEC;
++	bool has_be = !!memlat_data->common_ev_ids[BE_STALL_IDX];
++
++	lockdep_assert_held(&stats->ctrs_lock);
++	if (!ddr || !ddr->grp_ev_ids[MISS_IDX] ||
++	    !memlat_data->common_ev_ids[INST_IDX] ||
++	    !memlat_data->common_ev_ids[CYC_IDX] || !cpu_online(cpu) ||
++	    stats->idle_sample || us <= 0 || us > lifetime / NSEC_PER_USEC ||
++	    !cycles || cycles / (u64)us > U32_MAX ||
++	    (has_be && (stalls > cycles || stats->curr.common_ctrs[BE_STALL_IDX] <
++				       stats->prev.common_ctrs[BE_STALL_IDX])) ||
++	    stats->curr.common_ctrs[INST_IDX] < stats->prev.common_ctrs[INST_IDX] ||
++	    stats->curr.common_ctrs[CYC_IDX] < stats->prev.common_ctrs[CYC_IDX] ||
++	    stats->curr.grp_ctrs[DCVS_DDR][MISS_IDX] <
++		    stats->prev.grp_ctrs[DCVS_DDR][MISS_IDX] ||
++	    (ddr->grp_ev_ids[WB_IDX] && stats->curr.grp_ctrs[DCVS_DDR][WB_IDX] <
++		    stats->prev.grp_ctrs[DCVS_DDR][WB_IDX])) {
++		w->valid = false;
++		w->timestamp = 0;
++		return;
++	}
++
++	w->valid = w->timestamp && now > w->timestamp &&
++		   now - w->timestamp <= lifetime && w->lifetime == lifetime;
++	w->timestamp = now;
++	w->lifetime = lifetime;
++	p->previous = p->latest;
++	p->has_stalls = has_be;
++	p->has_writebacks = !!ddr->grp_ev_ids[WB_IDX];
++	p->active_mhz = has_be ? (cycles - stalls) / (u64)us : 0;
++	p->latest.instructions = d->common_ctrs[INST_IDX];
++	p->latest.ddr_misses = d->grp_ctrs[DCVS_DDR][MISS_IDX];
++	p->latest.backend_stalls = has_be ? stalls : 0;
++	p->latest.ddr_writebacks = p->has_writebacks ?
++			d->grp_ctrs[DCVS_DDR][WB_IDX] : 0;
++}
++
++int memlat_get_mi_cpu_stats(unsigned int cpu, struct mi_memlat_cpu_stats *out)
++{
++	struct mi_window local;
++	unsigned int seq;
++
++	if (!out || cpu >= nr_cpu_ids || !cpu_possible(cpu))
++		return -EINVAL;
++	if (!cpu_online(cpu))
++		return -ENODEV;
++
++	/* One bounded attempt. Do not spin waiting for the timer. */
++	seq = raw_seqcount_begin(&mi_seq);
++	local = per_cpu(mi_windows, cpu);
++	if (read_seqcount_retry(&mi_seq, seq))
++		return -EAGAIN;
++	if (!local.valid || ktime_get_boottime_ns() - local.timestamp > local.lifetime)
++		return -ENODATA;
++
++	*out = local.pair;
++	return 0;
++}
++EXPORT_SYMBOL_GPL(memlat_get_mi_cpu_stats);
++
++/* Preserve Qualcomm's selected CPU, clamp the change to one valid map row. */
++static u32 mi_ddr_vote(struct memlat_mon *mon, unsigned int cpu, u32 mhz,
++		       u32 original, unsigned int seq)
++{
++	const struct cpufreq_memfreq_map *map = mon->freq_map;
++	struct mi_memlat_cpu_stats stats;
++	u32 count = mon->freq_map_len, i, base = 0, idx = 0;
++	u32 adjusted = mhz;
++	int step;
++
++	if (mon->memlat_grp->hw_type != DCVS_DDR || mon->is_compute ||
++	    !mhz || !original || !map || count < 2 ||
++	    memlat_get_mi_cpu_stats(cpu, &stats) || read_seqcount_retry(&mi_seq, seq))
++		return original;
++
++	step = mi_dcvs_arbi_step(&stats, &adjusted);
++	if (!step && adjusted == mhz)
++		return original;
++
++	for (i = 0; i < count; i++) {
++		if (!map[i].cpufreq_mhz || !map[i].memfreq_khz ||
++		    (i && (map[i].cpufreq_mhz <= map[i - 1].cpufreq_mhz ||
++			   map[i].memfreq_khz < map[i - 1].memfreq_khz)))
++			return original;
++		if (i + 1 < count) {
++			if (map[i].cpufreq_mhz < mhz)
++				base++;
++			if (map[i].cpufreq_mhz < adjusted)
++				idx++;
++		}
++	}
++	if (map[base].memfreq_khz != original)
++		return original;
++	if (step > 0 && idx + 1 < count)
++		idx++;
++	else if (step < 0 && idx)
++		idx--;
++	if (base && idx < base - 1)
++		idx = base - 1;
++	if (idx > base + 1)
++		idx = base + 1;
++	return map[idx].memfreq_khz;
++}
++#endif
++
+ static void calculate_sampling_stats(void)
+ {
+ 	int i, grp, cpu, level = 0;
+@@ -836,6 +973,9 @@
+ 	struct memlat_group *memlat_grp;
+ 	ktime_t now = ktime_get();
+ 	s64 delta_us, update_us;
++#ifdef CONFIG_MI_DCVS_ARBI
++	u64 mi_now;
++#endif
+ 
+ 	update_us = ktime_us_delta(now, memlat_data->last_update_ts);
+ 	memlat_data->last_update_ts = now;
+@@ -850,6 +990,10 @@
+ 		level++;
+ 	}
+ 
++#ifdef CONFIG_MI_DCVS_ARBI
++	mi_now = ktime_get_boottime_ns();
++	write_seqcount_begin(&mi_seq);
++#endif
+ 	for_each_possible_cpu(cpu) {
+ 		stats = per_cpu(sampling_stats, cpu);
+ 		delta = &stats->delta;
+@@ -924,8 +1068,14 @@
+ 					stats->fe_stall_pct);
+ 
+ 		}
++#ifdef CONFIG_MI_DCVS_ARBI
++		mi_publish(cpu, stats, delta_us, mi_now);
++#endif
+ 		memcpy(&stats->prev, &stats->curr, sizeof(stats->curr));
+ 	}
++#ifdef CONFIG_MI_DCVS_ARBI
++	write_seqcount_end(&mi_seq);
++#endif
+ 
+ 	for_each_possible_cpu(cpu) {
+ 		stats = per_cpu(sampling_stats, cpu);
+@@ -972,6 +1122,9 @@
+ 	u32 max_memfreq, max_cpufreq = 0;
+ 	u32 max_cpufreq_scaled = 0, ipm_diff;
+ 	u32 hw = mon->memlat_grp->hw_type;
++#ifdef CONFIG_MI_DCVS_ARBI
++	unsigned int mi_start = raw_seqcount_begin(&mi_seq);
++#endif
+ 
+ 	if (hw >= NUM_DCVS_HW_TYPES)
+ 		return;
+@@ -1001,6 +1154,9 @@
+ 	}
+ 
+ 	max_memfreq = cpufreq_to_memfreq(mon, max_cpufreq);
++#ifdef CONFIG_MI_DCVS_ARBI
++	max_memfreq = mi_ddr_vote(mon, max_cpu, max_cpufreq, max_memfreq, mi_start);
++#endif
+ 	max_memfreq = max(max_memfreq, mon->min_freq);
+ 	max_memfreq = min(max_memfreq, mon->max_freq);
+ 

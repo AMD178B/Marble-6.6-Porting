@@ -24,6 +24,12 @@ ln -s src sm8450
 git -C src apply "$repo/patches/kernel/ufs-resume.patch"
 git -C src apply --exclude='KernelSU/*' "$repo/patches/kernel/seccomp-detached-filter.patch"
 git -C src apply "$repo/patches/thinlto/kernel.patch"
+git -C src apply "$repo/patches/thinlto/mihw-memlat.patch"
+test ! -e src/drivers/mihw
+test ! -e src/include/linux/mihw_memlat.h
+cp -R "$repo/drivers/mihw" src/drivers/
+cp "$repo/include/linux/mihw_memlat.h" src/include/linux/
+sha256sum --quiet -c "$repo/config/mihw-sources.sha256"
 git -C modules apply "$repo/patches/drivers/0001-0002-group-e.mbox"
 git -C modules apply "$repo/patches/thinlto/drivers.patch"
 sha256sum --quiet -c "$repo/config/thinlto-sources.sha256"
