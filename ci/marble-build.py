@@ -55,8 +55,6 @@ def build():
     out = root / "out"
     base = ["make", "-C", str(root / "src"), f"O={out}", "ARCH=arm64", "LLVM=1",
             "LLVM_IAS=1", "LOCALVERSION=", "CC=ccache clang", "LD=ld.lld",
-            # Pinned Nova 1439545f, same version as the full 4008-commit checkout.
-            "RELEASE_COMMITS=4008", "KSU_RELEASE_VER=3.0.0", "KSU_BUILD_REF=main",
             "-j" + str(min(6, len(os.sched_getaffinity(0))))]
     subprocess.run(base + ["olddefconfig"], check=True)
     actual = set((out / ".config").read_text().splitlines())
@@ -64,16 +62,17 @@ def build():
                 "CONFIG_MI_DCVS_ARBI=y", "CONFIG_QCOM_MEMLAT=m",
                 "CONFIG_QCOM_DCVS=m", "CONFIG_QCOM_PMU_LIB=m",
                 "CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE=m", "CONFIG_SCHED_WALT=m",
-                "# CONFIG_LTO_NONE is not set", "CONFIG_KSU=y", "# CONFIG_KPM is not set",
+                "# CONFIG_LTO_NONE is not set", "# CONFIG_KSU is not set",
                 "CONFIG_LRU_GEN=y", "CONFIG_LRU_GEN_ENABLED=y", "CONFIG_ARM64_HW_AFDBM=y",
                 "CONFIG_MODULE_SIG=y", "CONFIG_MODULE_SIG_ALL=y", "CONFIG_MODULE_SIG_SHA256=y",
                 'CONFIG_MODULE_SIG_HASH="sha256"', 'CONFIG_MODULE_SIG_KEY="certs/signing_key.pem"'}
     if required - actual:
         raise ValueError(sorted(required - actual))
     for line in actual:
-        if line.startswith("CONFIG_") and ("SUSFS" in line or
-                line.startswith("CONFIG_ARCH_HAS_NONLEAF_PMD_YOUNG=")):
-            raise ValueError(f"Unexpected Nova or MGLRU setting: {line}")
+        if line.startswith(("CONFIG_KSU", "CONFIG_KERNELSU", "CONFIG_KPM",
+                            "CONFIG_ARCH_HAS_NONLEAF_PMD_YOUNG=")) or (
+                line.startswith("CONFIG_") and "SUSFS" in line):
+            raise ValueError(f"Unexpected root or MGLRU setting: {line}")
     if "CONFIG_QCOM_HYP_CORE_CTL=y" not in actual:
         print("::warning::Haven hyp_core_ctl unavailable on this tree. WALT core_ctl only.", flush=True)
     subprocess.run(base + ["Image", "modules"], check=True)

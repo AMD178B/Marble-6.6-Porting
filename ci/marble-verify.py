@@ -18,8 +18,12 @@ expected = json.loads((repo / "config/upstream-lock.json").read_text())["kernel_
 image = out / "arch/arm64/boot/Image"
 if release != expected or f"Linux version {release} ".encode() not in image.read_bytes():
     raise ValueError(f"Image banner / kernel.release mismatch: {release}, expected {expected}")
-if b"v3.0.0-1439545f@main" not in image.read_bytes():
-    raise ValueError("Nova version missing from Image")
+if b"v3.0.0-1439545f@main" in image.read_bytes():
+    raise ValueError("Unexpected Nova version in rootless Image")
+with (out / "System.map").open() as symbols:
+    for line in symbols:
+        if (fields := line.split()) and fields[-1].startswith(("ksu_", "kernelsu_", "susfs_")):
+            raise ValueError(f"Unexpected root symbol: {fields[-1]}")
 for f in (image, out / ".config", out / "Module.symvers", out / "System.map"):
     if not f.stat().st_size:
         raise ValueError(f"Empty {f}")

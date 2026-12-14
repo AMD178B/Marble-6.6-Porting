@@ -1,5 +1,5 @@
-# Apply to nova.config. Check the effective configuration after olddefconfig.
-CONFIG_KSU=y
+# Apply to rootless.config. Check the effective configuration after olddefconfig.
+# CONFIG_KSU is not set
 # CONFIG_KSU_SUSFS is not set
 # CONFIG_KPM is not set
 # Native MGLRU defaults on Marble: core + hardware AF walk, no nonleaf PMD.
