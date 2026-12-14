@@ -66,6 +66,11 @@ def build():
     if "CONFIG_QCOM_HYP_CORE_CTL=y" not in actual:
         print("::warning::Haven hyp_core_ctl unavailable on this tree. WALT core_ctl only.", flush=True)
     subprocess.run(base + ["Image", "modules"], check=True)
+    # Goodix is built out of tree. modpost cannot infer this user during the
+    # in-tree TRIM_UNUSED_KSYMS pass, so also keep the export in the whitelist.
+    if not any(line.split()[1:2] == ["xiaomi_touch_notify_double_tap"]
+               for line in (out / "Module.symvers").read_text().splitlines()):
+        raise ValueError("xiaomi_touch.ko missing DT2W export")
     for folder, opts, deps in sequence(root):
         print(f"::group::{folder.name}", flush=True)
         for dep in deps:

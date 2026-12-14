@@ -5271,6 +5271,7 @@ xhci_stop
 xhci_stop_endpoint_sync
 xhci_suspend
 xhci_update_hub_device
+xiaomi_touch_notify_double_tap
 zap_vma_ptes
 zlib_deflate
 zlib_deflateEnd
