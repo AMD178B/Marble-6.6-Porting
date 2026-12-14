@@ -1,0 +1,85 @@
+"""Build on the Actions runner. Keep a separate, make-free plan for review."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+repo = Path(__file__).resolve().parents[1]
+config = repo / "config"
+plan = json.loads((config / "platform-build-plan.json").read_text())["historical_build_order"]
+
+
+def options(step, src, modules):
+    root = modules / step["path"]
+    opts = {}
+    for arg in step["command"]:
+        key, sep, value = arg.partition("=")
+        if not sep or key in {"O", "M", "KERNEL_SRC", "ARCH", "LLVM", "LLVM_IAS"}:
+            continue
+        opts[key] = value.replace("<KERNEL_SRC>", str(src)).replace("<MODULES_SRC>", str(modules))
+    opts.update(M=os.path.relpath(root, src), KERNEL_SRC=str(src))
+    if root.name == "securemsm-kernel":
+        opts.update(MARBLE_NATIVE_QSEECOM_LISTENER="y")
+    elif root.name == "display-drivers":
+        opts.update(DISPLAY_ROOT=str(root), MARBLE_LEGACY_ALS="y", CONFIG_DRM_MSM="m")
+    elif root.name == "audio-kernel":
+        opts.update(AUDIO_ROOT=str(root), MODNAME="audio_dlkm", TARGET_PRODUCT="marble",
+                    KCFLAGS="-I" + str(root.parent / "mm-drivers/msm_ext_display/include"))
+    elif root.name == "camera-kernel":
+        synx = root.parent / "synx-kernel-v1"
+        inc = " ".join("-I" + str(synx / p) for p in ("msm/synx", "include", "include/uapi", "include/uapi/synx"))
+        opts.update(CONFIG_MSM_GLOBAL_SYNX="y", KCFLAGS="-DCONFIG_MSM_GLOBAL_SYNX=1 " + inc)
+    return opts
+
+
+def sequence(root):
+    if len(plan) != 28:
+        raise ValueError("unexpected external driver count")
+    src, modules = root / "src", root / "modules"
+    available = set()
+    for step in plan:
+        folder = modules / step["path"]
+        opts = options(step, src, modules)
+        deps = set(map(Path, opts["KBUILD_EXTRA_SYMBOLS"].split()))
+        if not deps <= available or any("<" in v for v in opts.values()):
+            raise ValueError((folder, deps - available, opts))
+        yield folder, opts, deps
+        available.add(folder / "Module.symvers")
+
+
+def build():
+    if os.getenv("GITHUB_ACTIONS") != "true":
+        raise SystemExit("Use the hosted workflow")
+    root = Path(os.environ["RUNNER_TEMP"]) / "marble"
+    out = root / "out"
+    base = ["make", "-C", str(root / "src"), f"O={out}", "ARCH=arm64", "LLVM=1",
+            "LLVM_IAS=1", "LOCALVERSION=", "CC=ccache clang", "LD=ld.lld",
+            "-j" + str(min(6, len(os.sched_getaffinity(0))))]
+    subprocess.run(base + ["olddefconfig"], check=True)
+    actual = set((out / ".config").read_text().splitlines())
+    required = {"CONFIG_LTO_CLANG_THIN=y", "CONFIG_LTO_CLANG=y", "CONFIG_CFI_CLANG=y",
+                "CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE=m", "CONFIG_SCHED_WALT=m",
+                "# CONFIG_LTO_NONE is not set", "# CONFIG_KSU is not set"}
+    if required - actual:
+        raise ValueError(sorted(required - actual))
+    if "CONFIG_QCOM_HYP_CORE_CTL=y" not in actual:
+        print("::warning::Haven hyp_core_ctl unavailable on this tree. WALT core_ctl only.", flush=True)
+    subprocess.run(base + ["Image", "modules"], check=True)
+    for folder, opts, deps in sequence(root):
+        print(f"::group::{folder.name}", flush=True)
+        for dep in deps:
+            if not dep.is_file():
+                raise FileNotFoundError(dep)
+        subprocess.run(base + [f"{k}={v}" for k, v in opts.items()] + ["modules"], check=True)
+        print("::endgroup::", flush=True)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--plan"]:
+        for directory, _, deps in sequence(Path("/build")):
+            print(directory.name, len(deps))
+    elif sys.argv[1:] == ["--build"]:
+        build()
+    else:
+        raise SystemExit("choose --plan or --build")

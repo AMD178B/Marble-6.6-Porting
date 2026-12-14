@@ -1,0 +1,108 @@
+name: Marble 6.6 ThinLTO
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/corectl-thinlto]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: marble66-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 345
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 2G
+      KBUILD_BUILD_USER: build
+      KBUILD_BUILD_HOST: marble
+      KBUILD_BUILD_VERSION: '3'
+      KBUILD_BUILD_TIMESTAMP: 'Thu Nov 19 12:00:00 UTC 2026'
+      SOURCE_DATE_EPOCH: '1795089600'
+      LC_ALL: C
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Prepare disposable runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux ]]
+          free_kib() { df -Pk "$RUNNER_TEMP" | awk 'NR==2{print $4}'; }
+          before=$(free_kib)
+          sudo rm -rf -- /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+          if (( $(free_kib) - before < 25*1024*1024 )); then
+            sudo rm -rf -- /opt/hostedtoolcache /usr/local/share/boost /opt/google/chrome /usr/share/swift
+          fi
+          released=$(( $(free_kib) - before ))
+          echo "Reclaimed $((released / 1024)) MiB"
+          if (( released < 25*1024*1024 )); then
+            echo "::warning::SDK cleanup reclaimed less than 25 GiB on this runner"
+          fi
+          if (( $(awk '/^MemAvailable:/{print $2}' /proc/meminfo) < 12*1024*1024 )); then
+            swap="$RUNNER_TEMP/marble.swap"
+            sudo install -m 600 /dev/null "$swap"
+            sudo fallocate -l 12G "$swap"
+            sudo mkswap "$swap"
+            sudo swapon "$swap"
+          fi
+          free -h
+          df -h "$RUNNER_TEMP"
+          (( $(free_kib) >= 25*1024*1024 ))
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bc bison build-essential ccache flex \
+            kmod libelf-dev libssl-dev libdw-dev liblz4-tool libzstd-dev pahole zstd rsync \
+            libncurses-dev device-tree-compiler jq python3
+
+      - name: Restore ccache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: marble66-${{ runner.os }}-${{ hashFiles('config/upstream-lock.json', 'config/kernels/*') }}-${{ github.sha }}
+          restore-keys: |
+            marble66-${{ runner.os }}-${{ hashFiles('config/upstream-lock.json', 'config/kernels/*') }}-
+
+      - name: Restore pinned sources and AOSP Clang
+        run: bash ci/marble-sources.sh
+
+      - name: Build Image, in-tree modules and 28 vendor groups
+        run: |
+          clang --version
+          export CCACHE_BASEDIR="$RUNNER_TEMP/marble"
+          ccache -z
+          python3 -u ci/marble-build.py --build
+
+      - name: Check Image and every module, archive outputs
+        run: python3 ci/marble-verify.py
+
+      - name: Upload Image, module archive and build metadata
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: marble66-thinlto-${{ github.sha }}
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 14
+          compression-level: 0
+          path: |
+            ${{ runner.temp }}/marble/artifacts/Image
+            ${{ runner.temp }}/marble/artifacts/.config
+            ${{ runner.temp }}/marble/artifacts/System.map
+            ${{ runner.temp }}/marble/artifacts/Module.symvers
+            ${{ runner.temp }}/marble/artifacts/modules.tar.zst
+            ${{ runner.temp }}/marble/artifacts/modules.sha256
+            ${{ runner.temp }}/marble/artifacts/SHA256SUMS
+
+      - name: Resource usage
+        if: always()
+        run: |
+          df -h "$RUNNER_TEMP"
+          ccache -s || true

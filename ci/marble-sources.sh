@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+: "${GITHUB_WORKSPACE:?}" "${RUNNER_TEMP:?}"
+repo=$GITHUB_WORKSPACE
+root=$RUNNER_TEMP/marble
+mkdir -p "$root"
+cd "$root"
+lock() { jq -er --arg name "$1" --arg field "$2" '.sources[$name][$field]' "$repo/config/upstream-lock.json"; }
+fetch_source() {
+    local dir=$1 url rev
+    url=$(lock "$2" url)
+    rev=$(lock "$2" revision)
+    git init -q "$dir"
+    for delay in 2 8 16; do
+        git -C "$dir" fetch -q --depth=1 --no-tags "$url" "$rev" && break
+        sleep "$delay"
+    done
+    git -C "$dir" checkout -q --detach "$rev"
+    test "$(git -C "$dir" rev-parse HEAD)" = "$rev"
+}
+fetch_source src kernel
+fetch_source modules vendor_modules
+ln -s src sm8450
+git -C src apply "$repo/patches/kernel/ufs-resume.patch"
+git -C src apply --exclude='KernelSU/*' "$repo/patches/kernel/seccomp-detached-filter.patch"
+git -C src apply "$repo/patches/thinlto/kernel.patch"
+git -C modules apply "$repo/patches/drivers/0001-0002-group-e.mbox"
+git -C modules apply "$repo/patches/thinlto/drivers.patch"
+sha256sum --quiet -c "$repo/config/thinlto-sources.sha256"
+cp "$repo/config/kernels/abi_symbollist.raw" src/
+mkdir out
+bash src/scripts/kconfig/merge_config.sh -m -O out "$repo/config/kernels/rootless.config" \
+    "$repo/config/kernels/marble66-thin.fragment"
+
+url=$(lock clang url)
+rev=$(lock clang revision)
+tc=$(lock clang toolchain)
+mkdir -p "llvm/$tc"
+if curl -fLsS --retry 2 --connect-timeout 20 --max-time 420 \
+    "$url/+archive/$rev/$tc.tar.gz" -o clang.tar.gz && tar -xzf clang.tar.gz -C "llvm/$tc"; then
+    bin="$root/llvm/$tc/bin"
+else
+    git init -q prebuilt
+    git -C prebuilt fetch --filter=blob:none --depth=1 --no-tags "$url" "$rev"
+    git -C prebuilt remote add aosp "$url"
+    git -C prebuilt config remote.aosp.promisor true
+    git -C prebuilt config remote.aosp.partialclonefilter blob:none
+    git -C prebuilt checkout "$rev" -- "$tc"
+    bin="$root/prebuilt/$tc/bin"
+fi
+"$bin/clang" --version | tee clang-version.txt
+grep -F 'r510928' clang-version.txt
+for tool in ld.lld llvm-ar llvm-nm llvm-objcopy llvm-strip; do test -x "$bin/$tool"; done
+echo "$bin" >> "$GITHUB_PATH"

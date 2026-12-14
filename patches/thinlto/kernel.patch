@@ -1,0 +1,276 @@
+diff --git a/drivers/input/touchscreen/xiaomi/xiaomi_touch.c b/drivers/input/touchscreen/xiaomi/xiaomi_touch.c
+index 74d05ae..6f65882 100644
+--- a/drivers/input/touchscreen/xiaomi/xiaomi_touch.c
++++ b/drivers/input/touchscreen/xiaomi/xiaomi_touch.c
+@@ -125,7 +125,7 @@ int unregister_xiaomi_touch_client(enum touch_id touch_id)
+ }
+ EXPORT_SYMBOL_GPL(unregister_xiaomi_touch_client);
+ 
+-int notify_oneshot_sensor(enum oneshot_sensor_type sensor_type, int value)
++static int queue_oneshot_sensor(enum oneshot_sensor_type sensor_type, int value)
+ {
+ 	struct oneshot_sensor *sensor;
+ 
+@@ -138,20 +138,36 @@ int notify_oneshot_sensor(enum oneshot_sensor_type sensor_type, int value)
+ 	if (atomic_read(&pocket_disable_gestures)) {
+ 		pr_info("gesture of type %d with value %d ignored due to pocket/nonui mode\n",
+ 			sensor_type, value);
+-	} else if (!atomic_read(&suspended)) {
++		return -EAGAIN;
++	}
++	if (!atomic_read(&suspended)) {
+ 		pr_info("gesture of type %d with value %d ignored because touch"
+ 			"screen is in resume state\n",
+ 			sensor_type, value);
+-	} else {
+-		sensor = oneshot_sensor_map[sensor_type];
+-		atomic_set(&sensor->pending_event, value);
+-		sysfs_notify(&touch_dev->kobj, NULL, sensor->status_name);
++		return -EAGAIN;
+ 	}
+ 
++	sensor = oneshot_sensor_map[sensor_type];
++	atomic_set(&sensor->pending_event, value);
++	sysfs_notify(&touch_dev->kobj, NULL, sensor->status_name);
++
+ 	return 0;
+ }
++
++int notify_oneshot_sensor(enum oneshot_sensor_type sensor_type, int value)
++{
++	int ret = queue_oneshot_sensor(sensor_type, value);
++
++	return ret == -EAGAIN ? 0 : ret;
++}
+ EXPORT_SYMBOL_GPL(notify_oneshot_sensor);
+ 
++bool xiaomi_touch_notify_double_tap(void)
++{
++	return !queue_oneshot_sensor(ONESHOT_SENSOR_DOUBLE_TAP, 1);
++}
++EXPORT_SYMBOL_GPL(xiaomi_touch_notify_double_tap);
++
+ /**
+  * oneshot_sensor_update_driver: - Enable/disable the touchscreen drivers gestures
+  *                                 related to the the oneshot sensors.
+@@ -447,35 +463,71 @@ const struct attribute_group *touch_attr_groups[] = {
+ 	NULL,
+ };
+ 
++/* Official HyperOS uses un-sized 0x54xx commands and an id/mode/value buffer.
++ * Keep this ABI separate from the sized upstream two-word request. Only the
++ * two identically named boolean gesture modes are translated for Marble.
++ * Other modes need individual semantic validation; never acknowledge a no-op.
++ */
++static int xiaomi_touch_legacy_mode(int mode)
++{
++	switch (mode) {
++	case 14: /* Touch_Doubletap_Mode in the Marble legacy header */
++		return TOUCH_MODE_DOUBLETAP_GESTURE;
++	case 21: /* Touch_Singletap_Gesture in the Marble legacy header */
++		return TOUCH_MODE_SINGLETAP_GESTURE;
++	default:
++		return -EOPNOTSUPP;
++	}
++}
++
+ static long xiaomi_touch_dev_ioctl(struct file *file, unsigned int cmd,
+ 				   unsigned long arg)
+ {
+ 	struct touch_mode_request request;
+-	int retval = 0;
+-
+-	if (copy_from_user(&request, (int __user *)arg, sizeof(request)))
+-		return -EFAULT;
+-
+-	pr_debug("cmd: %d, mode: %d, value: %d\n", _IOC_NR(cmd), request.mode,
+-		 request.value);
+-
+-	switch (_IOC_NR(cmd)) {
+-	case TOUCH_MODE_SET:
+-		retval = touch_mode_set(request.mode, request.value);
+-		break;
+-	case TOUCH_MODE_GET:
+-		request.value = touch_mode_get(request.mode);
+-		if (request.value < 0)
+-			retval = -EINVAL;
+-		else
+-			retval = copy_to_user((int __user *)arg, &request,
+-					      sizeof(request));
+-		break;
+-	default:
+-		retval = -EINVAL;
++	int legacy[3];
++	int mode, value, ret;
++
++	if (_IOC_TYPE(cmd) != 'T')
++		return -ENOTTY;
++	if (_IOC_SIZE(cmd) == 0 && _IOC_DIR(cmd) == _IOC_NONE) {
++		if (cmd != 0x5400 && cmd != 0x5401)
++			return -EOPNOTSUPP;
++		/* GET only promises two initialized input words. */
++		if (copy_from_user(legacy, (void __user *)arg,
++				   cmd == 0x5400 ? sizeof(legacy) : 2 * sizeof(int)))
++			return -EFAULT;
++		/* Marble has one primary touch surface; do not redirect other IDs. */
++		if (legacy[0] != 0 || active_touch_id != TOUCH_ID_PRIMARY)
++			return -EINVAL;
++		mode = xiaomi_touch_legacy_mode(legacy[1]);
++		if (mode < 0)
++			return mode;
++		if (cmd == 0x5400) {
++			if (legacy[2] != 0 && legacy[2] != 1)
++				return -EINVAL;
++			return touch_mode_set(mode, legacy[2]);
++		}
++		value = touch_mode_get(mode);
++		if (value < 0)
++			return value;
++		/* Official GET reads the first output word, not request.value. */
++		return copy_to_user((void __user *)arg, &value, sizeof(value)) ?
++			-EFAULT : 0;
+ 	}
+-
+-	return retval;
++	if (cmd != TOUCH_IOC_SET_CUR_VALUE && cmd != TOUCH_IOC_GET_CUR_VALUE)
++		return -ENOTTY;
++	if (copy_from_user(&request, (void __user *)arg, sizeof(request)))
++		return -EFAULT;
++	if ((unsigned int)request.mode >= TOUCH_MODE_NUM)
++		return -EINVAL;
++	if (cmd == TOUCH_IOC_SET_CUR_VALUE)
++		return touch_mode_set(request.mode, request.value);
++	ret = touch_mode_get(request.mode);
++	if (ret < 0)
++		return ret;
++	request.value = ret;
++	return copy_to_user((void __user *)arg, &request, sizeof(request)) ?
++		-EFAULT : 0;
+ }
+ 
+ static const struct file_operations xiaomitouch_dev_fops = {
+diff --git a/drivers/input/touchscreen/xiaomi/xiaomi_touch.h b/drivers/input/touchscreen/xiaomi/xiaomi_touch.h
+index e3ccf47..669f06e 100644
+--- a/drivers/input/touchscreen/xiaomi/xiaomi_touch.h
++++ b/drivers/input/touchscreen/xiaomi/xiaomi_touch.h
+@@ -77,5 +77,7 @@ enum oneshot_sensor_type {
+  * happened or was revoked.
+  */
+ int notify_oneshot_sensor(enum oneshot_sensor_type sensor_type, int value);
++/* True only when the suspended touch device accepted the double tap. */
++bool xiaomi_touch_notify_double_tap(void);
+ 
+ #endif
+diff --git a/drivers/pinctrl/qcom/pinctrl-waipio.c b/drivers/pinctrl/qcom/pinctrl-waipio.c
+index 4481184..05f69c9 100644
+--- a/drivers/pinctrl/qcom/pinctrl-waipio.c
++++ b/drivers/pinctrl/qcom/pinctrl-waipio.c
+@@ -1966,4 +1966,6 @@ module_exit(waipio_pinctrl_exit);
+ MODULE_DESCRIPTION("QTI waipio pinctrl driver");
+ MODULE_LICENSE("GPL v2");
+ MODULE_DEVICE_TABLE(of, waipio_pinctrl_of_match);
++#if IS_ENABLED(CONFIG_QCOM_TLMM_VM_IRQCHIP)
+ MODULE_SOFTDEP("pre: qcom_tlmm_vm_irqchip");
++#endif
+diff --git a/include/uapi/media/ispv3_defs.h b/include/uapi/media/ispv3_defs.h
+index 51c3dea..d60fc73 100644
+--- a/include/uapi/media/ispv3_defs.h
++++ b/include/uapi/media/ispv3_defs.h
+@@ -6,6 +6,9 @@
+ #ifndef __UAPI_ISP_DEFS_H__
+ #define __UAPI_ISP_DEFS_H__
+ 
++#ifndef __KERNEL__
++#include <time.h>
++#endif
+ #include <linux/videodev2.h>
+ #include <linux/types.h>
+ #include <linux/ioctl.h>
+@@ -56,9 +59,9 @@
+  * @handle:              Control command payload
+  */
+ struct ispv3_control {
+-	uint32_t        op_code;
+-	uint32_t        size;
+-	uint64_t        handle;
++	__u32        op_code;
++	__u32        size;
++	__u64        handle;
+ };
+ 
+ /* ISP IOCTL */
+@@ -67,11 +70,11 @@ struct ispv3_control {
+ 
+ 
+ struct ispv3_mfnr_capture_info {
+-	int32_t full_keyframe_fd;
+-	int32_t full_refframe_fd[MFNR_REF_FRAME_NUM];
+-	int32_t ds_keyframe_fd;
+-	int32_t ds_refframe_fd[MFNR_REF_FRAME_NUM];
+-	int32_t result_fd;
++	__s32 full_keyframe_fd;
++	__s32 full_refframe_fd[MFNR_REF_FRAME_NUM];
++	__s32 ds_keyframe_fd;
++	__s32 ds_refframe_fd[MFNR_REF_FRAME_NUM];
++	__s32 result_fd;
+ 	__u8 is_transfer_ds;
+ };
+ 
+@@ -86,8 +89,8 @@ enum isp_interface_type {
+ };
+ 
+ struct ispv3_reg_array {
+-	uint32_t reg_addr;
+-	uint32_t reg_data;
++	__u32 reg_addr;
++	__u32 reg_data;
+ };
+ 
+ enum isp_access_mode {
+@@ -97,14 +100,14 @@ enum isp_access_mode {
+ };
+ 
+ struct ispv3_reg_burst_setting {
+-	uint32_t reg_addr;
+-	uint64_t data_buf;
++	__u32 reg_addr;
++	__u64 data_buf;
+ };
+ 
+ struct ispv3_config_setting {
+ 	enum isp_interface_type bus_type;
+ 	enum isp_access_mode access_mode;
+-	uint32_t data_num;
++	__u32 data_num;
+ 	union {
+ 		//single mode read&write
+ 		struct ispv3_reg_array *reg_array_buf;
+@@ -117,9 +120,9 @@ struct ispv3_config_setting {
+ struct ispv3_info {
+ 	int		ispv3_fd;
+ 	int		fd_mem;
+-	uint32_t	*ispv3_miport_reg_pointer;
+-	uint32_t	*ispv3_mitop_reg_pointer;
+-	uint32_t	*ispv3_mitop_ocram_pointer;
+-	uint32_t	*ispv3_ddr_pointer;
++	__u32	*ispv3_miport_reg_pointer;
++	__u32	*ispv3_mitop_reg_pointer;
++	__u32	*ispv3_mitop_ocram_pointer;
++	__u32	*ispv3_ddr_pointer;
+ };
+ #endif
+diff --git a/usr/include/Makefile b/usr/include/Makefile
+index c16fbab..6819b3f 100644
+--- a/usr/include/Makefile
++++ b/usr/include/Makefile
+@@ -8,6 +8,10 @@
+ # We cannot go as far as adding -Wpedantic since it emits too many warnings.
+ UAPI_CFLAGS := -std=c90 -Wall -Werror=implicit-function-declaration
+ 
++# ISPV3 includes the POSIX V4L2 event timestamp API. Test it with that API
++# visible, rather than adding this header to the no-header-test blacklist.
++$(obj)/media/ispv3_defs.hdrtest: UAPI_CFLAGS += -D_POSIX_C_SOURCE=199309L
++
+ # In theory, we do not care -m32 or -m64 for header compile tests.
+ # It is here just because CONFIG_CC_CAN_LINK is tested with -m32 or -m64.
+ UAPI_CFLAGS += $(filter -m32 -m64 --target=%, $(KBUILD_CPPFLAGS) $(KBUILD_CFLAGS))

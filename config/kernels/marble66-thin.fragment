@@ -1,0 +1,7 @@
+# Apply to rootless.config. Check the effective configuration after olddefconfig.
+# CONFIG_LTO_NONE is not set
+# CONFIG_LTO_CLANG_FULL is not set
+CONFIG_LTO_CLANG_THIN=y
+CONFIG_SCHED_WALT=m
+# Requested only. The pinned tree lacks this Kconfig symbol and Haven APIs.
+CONFIG_QCOM_HYP_CORE_CTL=y
