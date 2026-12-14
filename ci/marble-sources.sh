@@ -33,9 +33,20 @@ sha256sum --quiet -c "$repo/config/mihw-sources.sha256"
 git -C modules apply "$repo/patches/drivers/0001-0002-group-e.mbox"
 git -C modules apply "$repo/patches/thinlto/drivers.patch"
 sha256sum --quiet -c "$repo/config/thinlto-sources.sha256"
+# Keep the pinned Kconfig/Makefile wiring, replace only its implementation.
+fetch_source src/Nova nova
+git -C src/Nova apply "$repo/patches/nova/nova-maintenance-source.patch"
+test -d src/drivers/kernelsu && test ! -L src/drivers/kernelsu
+mv src/drivers/kernelsu "$root/unused-kernelsu"
+ln -s ../Nova/kernel src/drivers/kernelsu
+test src/drivers/kernelsu/Kbuild -ef src/Nova/kernel/Kbuild
+if grep -Eq '^[^#]*susfs_extension\.o' src/Nova/kernel/Kbuild; then
+    echo 'Unexpected SuSFS extension in Nova' >&2
+    exit 1
+fi
 cp "$repo/config/kernels/abi_symbollist.raw" src/
 mkdir out
-bash src/scripts/kconfig/merge_config.sh -m -O out "$repo/config/kernels/rootless.config" \
+bash src/scripts/kconfig/merge_config.sh -m -O out "$repo/config/kernels/nova.config" \
     "$repo/config/kernels/marble66-thin.fragment"
 
 url=$(lock clang url)

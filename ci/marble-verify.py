@@ -6,6 +6,8 @@ import os
 import shutil
 import subprocess
 
+from marble_sign import sign_all
+
 repo = Path(__file__).resolve().parents[1]
 root = Path(os.environ["RUNNER_TEMP"]) / "marble"
 out = root / "out"
@@ -16,6 +18,8 @@ expected = json.loads((repo / "config/upstream-lock.json").read_text())["kernel_
 image = out / "arch/arm64/boot/Image"
 if release != expected or f"Linux version {release} ".encode() not in image.read_bytes():
     raise ValueError(f"Image banner / kernel.release mismatch: {release}, expected {expected}")
+if b"v3.0.0-1439545f@main" not in image.read_bytes():
+    raise ValueError("Nova version missing from Image")
 for f in (image, out / ".config", out / "Module.symvers", out / "System.map"):
     if not f.stat().st_size:
         raise ValueError(f"Empty {f}")
@@ -27,34 +31,53 @@ required = {Path(r["path"]).name for entries in layout.values() for r in entries
 if len(required) != 441:
     raise ValueError("Unexpected module manifest")
 names = set()
+modules = []
 rows = []
 magic = None
 for group, folder in [("kernel", out), ("external", root / "modules")]:
     for mod in sorted(folder.rglob("*.ko")):
         if mod.is_symlink() or not mod.is_file():
             raise ValueError(mod)
-        value = subprocess.check_output(["modinfo", "-F", "vermagic", mod], text=True).strip()
-        if magic is None:
-            magic = value
-        if not value.startswith(release + " ") or value != magic:
-            raise ValueError(f"vermagic mismatch: {mod}: {value!r} vs {magic!r}")
-        rel = Path("modules") / group / mod.relative_to(folder)
-        target = dest / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        os.link(mod, target)
+        if mod.name in names:
+            raise ValueError(f"Duplicated module name: {mod.name}")
         names.add(mod.name)
-        rows.append(f"{sha256(mod.read_bytes()).hexdigest()}  {rel}")
-if required - names:
-    raise ValueError(sorted(required - names))
+        modules.append((mod, Path("modules") / group / mod.relative_to(folder)))
+if required != names:
+    raise ValueError(sorted(required ^ names))
+
+sign_all(out, dest, image.read_bytes(), modules)
+details = ["name\tsha256\tvermagic\tCMS"]
+for mod, rel in modules:
+    target = dest / rel
+    value = subprocess.check_output(["modinfo", "-F", "vermagic", target], text=True).strip()
+    if magic is None:
+        magic = value
+    if not value.startswith(release + " ") or value != magic:
+        raise ValueError(f"vermagic mismatch: {rel}: {value!r} vs {magic!r}")
+    if mod.name in ("msm_drm.ko", "sched-walt.ko"):
+        symbols = subprocess.check_output(["llvm-nm", "--defined-only", target], text=True)
+        actual = {s[-1].split(".llvm.")[0] for line in symbols.splitlines() if (s := line.split())}
+        if mod.name == "msm_drm.ko":
+            wanted = set((repo / "config/mi-display-symbols.txt").read_text().splitlines())
+            if len(wanted) != 61:
+                raise ValueError("Expected the 61 A3 symbols")
+        else:
+            wanted = {"do_core_ctl", "core_ctl_thread", "store_min_cpus", "store_max_cpus"}
+        if wanted - actual:
+            raise ValueError(f"Missing from {rel}: {sorted(wanted - actual)}")
+    digest = sha256(target.read_bytes()).hexdigest()
+    rows.append(f"{digest}  {rel}")
+    details.append(f"{mod.name}\t{digest}\t{value}\tverified")
+(dest / "verified-modules.tsv").write_text("\n".join(details) + "\n")
 (dest / "modules.sha256").write_text("\n".join(rows) + "\n")
-summary = f"{len(rows)} modules checked, 441/441 expected names, vermagic: {magic}"
+summary = f"{len(rows)} CMS signatures verified against Image, 441/441 expected names, vermagic: {magic}"
 print(summary)
 with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
     print(summary, file=f)
 subprocess.run(["tar", "-I", "zstd -T2 -3", "-cf", "modules.tar.zst", "modules"], cwd=dest, check=True)
 with (dest / "SHA256SUMS").open("w") as manifest:
-    for item in sorted(dest.iterdir()):
+    for item in sorted([*dest.iterdir(), dest / "certs/signing_key.x509"]):
         if item.is_file() and item.name != "SHA256SUMS":
             import hashlib
             with item.open("rb") as data:
-                print(hashlib.file_digest(data, "sha256").hexdigest(), " ", item.name, sep="", file=manifest)
+                print(hashlib.file_digest(data, "sha256").hexdigest(), " ", item.relative_to(dest), sep="", file=manifest)

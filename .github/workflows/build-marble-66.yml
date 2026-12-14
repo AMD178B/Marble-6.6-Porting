@@ -1,4 +1,4 @@
-name: Marble 6.6 ThinLTO
+name: Marble 6.6 Nova ThinLTO
 
 on:
   workflow_dispatch:
@@ -61,7 +61,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends bc bison build-essential ccache flex \
             kmod libelf-dev libssl-dev libdw-dev liblz4-tool libzstd-dev pahole zstd rsync \
-            libncurses-dev device-tree-compiler jq python3
+            libncurses-dev device-tree-compiler jq python3 openssl
 
       - name: Restore ccache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -70,6 +70,7 @@ jobs:
           key: marble66-${{ runner.os }}-${{ hashFiles('config/upstream-lock.json', 'config/kernels/*') }}-${{ github.sha }}
           restore-keys: |
             marble66-${{ runner.os }}-${{ hashFiles('config/upstream-lock.json', 'config/kernels/*') }}-
+            marble66-${{ runner.os }}-
 
       - name: Restore pinned sources and AOSP Clang
         run: bash ci/marble-sources.sh
@@ -81,13 +82,13 @@ jobs:
           ccache -z
           python3 -u ci/marble-build.py --build
 
-      - name: Check Image and every module, archive outputs
-        run: python3 ci/marble-verify.py
+      - name: Sign all modules and verify CMS against the Image certificate
+        run: python3 -u ci/marble-verify.py
 
       - name: Upload Image, module archive and build metadata
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: marble66-thinlto-${{ github.sha }}
+          name: marble66-nova-mihw-${{ github.sha }}
           if-no-files-found: error
           include-hidden-files: true
           retention-days: 14
@@ -99,6 +100,8 @@ jobs:
             ${{ runner.temp }}/marble/artifacts/Module.symvers
             ${{ runner.temp }}/marble/artifacts/modules.tar.zst
             ${{ runner.temp }}/marble/artifacts/modules.sha256
+            ${{ runner.temp }}/marble/artifacts/certs/signing_key.x509
+            ${{ runner.temp }}/marble/artifacts/verified-modules.tsv
             ${{ runner.temp }}/marble/artifacts/SHA256SUMS
 
       - name: Resource usage
