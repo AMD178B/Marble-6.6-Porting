@@ -48,7 +48,7 @@ def sequence(root):
         available.add(folder / "Module.symvers")
 
 
-def build():
+def build(stage):
     if os.getenv("GITHUB_ACTIONS") != "true":
         raise SystemExit("Use the hosted workflow")
     root = Path(os.environ["RUNNER_TEMP"]) / "marble"
@@ -59,6 +59,10 @@ def build():
     nova = os.environ["VARIANT"] == "nova"
     if nova:
         base.extend(["RELEASE_COMMITS=4008", "KSU_RELEASE_VER=3.0.0", "KSU_BUILD_REF=main"])
+    if stage == "--external":
+        if not (out / ".marble-signer").is_file():
+            raise ValueError("Missing Image certificate precheck")
+        return external(root, base)
     subprocess.run(base + ["olddefconfig"], check=True)
     actual = set((out / ".config").read_text().splitlines())
     required = {"CONFIG_LTO_CLANG_THIN=y", "CONFIG_LTO_CLANG=y", "CONFIG_CFI_CLANG=y",
@@ -96,6 +100,9 @@ def build():
     if not any(line.split()[1:2] == ["xiaomi_touch_notify_double_tap"]
                for line in (out / "Module.symvers").read_text().splitlines()):
         raise ValueError("xiaomi_touch.ko missing DT2W export")
+
+
+def external(root, base):
     for folder, opts, deps in sequence(root):
         print(f"::group::{folder.name}", flush=True)
         for dep in deps:
@@ -109,7 +116,7 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--plan"]:
         for directory, _, deps in sequence(Path("/build")):
             print(directory.name, len(deps))
-    elif sys.argv[1:] == ["--build"]:
-        build()
+    elif sys.argv[1:] in (["--kernel"], ["--external"]):
+        build(sys.argv[1])
     else:
-        raise SystemExit("choose --plan or --build")
+        raise SystemExit("choose --plan, --kernel or --external")

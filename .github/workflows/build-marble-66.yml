@@ -80,12 +80,20 @@ jobs:
       - name: Restore pinned sources and AOSP Clang
         run: bash ci/marble-sources.sh
 
-      - name: Build Image, in-tree modules and 28 vendor groups
+      - name: Build Image and in-tree modules
         run: |
           clang --version
           export CCACHE_BASEDIR="$RUNNER_TEMP/marble"
           ccache -z
-          python3 -u ci/marble-build.py --build
+          python3 -u ci/marble-build.py --kernel
+
+      - name: Check Image certificate and signing key
+        run: python3 -u ci/marble-verify.py --cert-only
+
+      - name: Build 28 external driver groups
+        run: |
+          export CCACHE_BASEDIR="$RUNNER_TEMP/marble"
+          python3 -u ci/marble-build.py --external
 
       - name: Sign all modules and verify CMS against the Image certificate
         run: python3 -u ci/marble-verify.py

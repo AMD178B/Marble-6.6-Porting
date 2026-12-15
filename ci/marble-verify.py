@@ -6,13 +6,13 @@ import os
 import shutil
 import subprocess
 
-from marble_sign import sign_all
+import sys
+from marble_sign import check_signer, sign_all
 
 repo = Path(__file__).resolve().parents[1]
 root = Path(os.environ["RUNNER_TEMP"]) / "marble"
 out = root / "out"
 dest = root / "artifacts"
-dest.mkdir()
 release = (out / "include/config/kernel.release").read_text().strip()
 expected = json.loads((repo / "config/upstream-lock.json").read_text())["kernel_release"]
 image = out / "arch/arm64/boot/Image"
@@ -28,6 +28,12 @@ else:
         for line in symbols:
             if (fields := line.split()) and fields[-1].startswith(("ksu_", "kernelsu_", "susfs_")):
                 raise ValueError(f"Unexpected root symbol: {fields[-1]}")
+if sys.argv[1:] == ["--cert-only"]:
+    check_signer(out, image.read_bytes(), initial=True)
+    sys.exit(0)
+if sys.argv[1:]:
+    raise SystemExit("Unexpected arguments")
+dest.mkdir()
 for f in (image, out / ".config", out / "Module.symvers", out / "System.map"):
     if not f.stat().st_size:
         raise ValueError(f"Empty {f}")
