@@ -1,0 +1,148 @@
+diff --git a/kernel/Kconfig b/kernel/Kconfig
+index f8e7b8b..873f6ad 100644
+--- a/kernel/Kconfig
++++ b/kernel/Kconfig
+@@ -1,5 +1,13 @@
+ menu "KernelSU"
+ 
++config KSU_MANUAL_HOOK
++	bool "KernelSU manual hook (compat)"
++	depends on KSU
++	default y
++	help
++	  Compatibility marker for the manual inline-hook build contract.
++	  The hooks themselves are selected by KSU_SUSFS_INLINE_HOOK.
++
+ config KSU
+ 	tristate "KernelSU function support"
+ 	depends on !CPU_BIG_ENDIAN
+diff --git a/kernel/Makefile b/kernel/Makefile
+index 0745495..180cfb7 100644
+--- a/kernel/Makefile
++++ b/kernel/Makefile
+@@ -14,7 +14,7 @@ $(info -- MDIR: $(MDIR))
+ 
+ REPO_OWNER  := SukiSU-Nova
+ REPO_NAME   := SukiSU-Nova
+-REPO_BRANCH := main
++REPO_BRANCH := $(if $(KSU_BUILD_REF),$(KSU_BUILD_REF),main)
+ 
+ VERSION_BASE    := 30000
+ VERSION_OFFSET  := 4001
+@@ -26,15 +26,13 @@ KSU_SRC := $(if $(filter $(srctree),$(src)),$(src),$(srctree)/$(src))
+ KSU_SRC := $(if $(wildcard $(KSU_SRC)/../.git),$(KSU_SRC),$(MDIR))
+ 
+ git_short_sha    = $(shell cd $(KSU_SRC) && $(GIT_BIN) rev-parse --short=8 HEAD 2>/dev/null)
+-git_branch       = $(shell cd $(KSU_SRC) && $(GIT_BIN) rev-parse --abbrev-ref HEAD 2>/dev/null)
++git_branch       = $(if $(KSU_BUILD_REF),$(KSU_BUILD_REF),$(shell cd $(KSU_SRC) && $(GIT_BIN) rev-parse --abbrev-ref HEAD 2>/dev/null))
+ git_commit_count = $(shell cd $(KSU_SRC) && $(GIT_BIN) rev-list --count $(REPO_BRANCH) 2>/dev/null)
+ git_latest_tag   = $(shell cd $(KSU_SRC) && $(GIT_BIN) describe --tags --abbrev=0 2>/dev/null | sed 's/^v//')
+ 
+-$(shell cd $(KSU_SRC) 2>/dev/null && [ -f ../.git/shallow ] && $(GIT_BIN) fetch --unshallow 2>/dev/null)
+-
+ GITHUB_API_BASE  := https://api.github.com/repos/$(REPO_OWNER)/$(REPO_NAME)
+-KSU_GITHUB_VER   := $(shell $(CURL_BIN) -s "$(GITHUB_API_BASE)/releases/latest" 2>/dev/null | grep '"tag_name":' | sed -E 's/.*"v?([^"]+)".*/\1/')
+-GITHUB_COMMITS   := $(shell $(CURL_BIN) -sI "$(GITHUB_API_BASE)/commits?sha=$(REPO_BRANCH)&per_page=1" 2>/dev/null | grep -i "link:" | sed -n 's/.*page=\([0-9]*\)>; rel="last".*/\1/p')
++KSU_GITHUB_VER   := $(if $(KSU_RELEASE_VER),$(KSU_RELEASE_VER),$(shell $(CURL_BIN) -s "$(GITHUB_API_BASE)/releases/latest" 2>/dev/null | grep '"tag_name":' | sed -E 's/.*"v?([^"]+)".*/\1/'))
++GITHUB_COMMITS   := $(if $(RELEASE_COMMITS),$(RELEASE_COMMITS),$(shell $(CURL_BIN) -sI "$(GITHUB_API_BASE)/commits?sha=$(REPO_BRANCH)&per_page=1" 2>/dev/null | grep -i "link:" | sed -n 's/.*page=\([0-9]*\)>; rel="last".*/\1/p'))
+ LOCAL_COUNT     := $(if $(GITHUB_COMMITS),$(GITHUB_COMMITS),$(git_commit_count))
+ KSU_VERSION     := $(if $(LOCAL_COUNT),$(shell expr $(VERSION_BASE) + $(LOCAL_COUNT) - $(VERSION_OFFSET)),41000)
+ VERSION_TAG     := $(or $(KSU_GITHUB_VER),$(git_latest_tag),3.0.0)
+diff --git a/kernel/downstream/slow_avc_audit_defs.h b/kernel/downstream/slow_avc_audit_defs.h
+index 27b2e49..1c17a67 100644
+--- a/kernel/downstream/slow_avc_audit_defs.h
++++ b/kernel/downstream/slow_avc_audit_defs.h
+@@ -14,7 +14,7 @@
+ #ifndef __KSU_H_SLOW_AVC_AUDIT_HOOK
+ #define __KSU_H_SLOW_AVC_AUDIT_HOOK
+ 
+-static bool ksu_selinux_hide_enabled;
++extern bool ksu_selinux_hide_enabled __read_mostly;
+ static u32 cached_su_sid;
+ static u32 priv_app_sid __read_mostly = 0;
+ 
+diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
+index 3a54664..7b982d5 100644
+--- a/kernel/feature/selinux_hide.c
++++ b/kernel/feature/selinux_hide.c
+@@ -31,7 +31,7 @@
+  */
+ 
+ // enabled by default
+-static bool ksu_selinux_hide_enabled __read_mostly = true;
++bool ksu_selinux_hide_enabled __read_mostly = true;
+ 
+ // selinux_setprocattr handler
+ static __always_inline int ksu_hide_setprocattr_inline(const char *name, void *value, size_t size)
+diff --git a/kernel/ksu.c b/kernel/ksu.c
+index 9292d37..c44c833 100644
+--- a/kernel/ksu.c
++++ b/kernel/ksu.c
+@@ -277,7 +277,7 @@ static inline void ksu_print_build_info(void)
+ static char *spoof_version = NULL;
+ static char *spoof_release = NULL;
+ 
+-static int __init kernelsu_init(void)
++int __init ksu_init(void)
+ {
+ 	ksu_print_build_info();
+ 
+@@ -351,7 +351,7 @@ static int __init kernelsu_init(void)
+ }
+ 
+ #if !defined(MODULE)
+-device_initcall(kernelsu_init);
++device_initcall(ksu_init);
+ #else
+ 
+ #ifndef CONFIG_KSU_SHELL_HAS_SU_ALWAYS
+@@ -369,7 +369,7 @@ module_param(spoof_version, charp, 0);
+ 
+ static int __init kernelsu_lkm_init(void)
+ {
+-	kernelsu_init();
++	ksu_init();
+ 
+ 	// list_del(&THIS_MODULE->list);
+ 	kobject_del(&THIS_MODULE->mkobj.kobj); // tiann/KernelSU fefb02e
+diff --git a/kernel/policy/app_profile.c b/kernel/policy/app_profile.c
+index 4c44cc8..e5cf81d 100644
+--- a/kernel/policy/app_profile.c
++++ b/kernel/policy/app_profile.c
+@@ -58,17 +58,35 @@ static void setup_groups(struct root_profile *profile, struct cred *cred)
+  */
+ void disable_seccomp(void)
+ {
++#if defined(CONFIG_SECCOMP_FILTER)
++	struct seccomp_filter *filter;
++#endif
++
++	if (!current->seccomp.mode)
++		return;
++
+ 	spin_lock_irq(&current->sighand->siglock);
+ 
+-	current->seccomp.mode = 0;
++#if defined(CONFIG_SECCOMP_FILTER)
++	filter = current->seccomp.filter;
++#endif
++	current->seccomp.mode = SECCOMP_MODE_DISABLED;
+ 	smp_mb();
+ 
+ #if defined(CONFIG_GENERIC_ENTRY) && LINUX_VERSION_CODE >= KERNEL_VERSION(5, 11, 0)
+ 	clear_syscall_work(SECCOMP);
+ #else
+ 	clear_thread_flag(TIF_SECCOMP);
++#endif
++#if defined(CONFIG_SECCOMP_FILTER)
++	current->seccomp.filter = NULL;
++	atomic_set(&current->seccomp.filter_count, 0);
+ #endif
+ 	spin_unlock_irq(&current->sighand->siglock);
++
++#if defined(CONFIG_SECCOMP_FILTER)
++	seccomp_release_detached_filter(filter);
++#endif
+ }
+ 
+ static int escape_to_root(bool is_forced)

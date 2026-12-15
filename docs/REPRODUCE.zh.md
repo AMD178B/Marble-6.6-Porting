@@ -16,11 +16,12 @@ git -C "$KERNEL" apply --exclude='KernelSU/*' \
     "$AUDIT/patches/kernel/seccomp-detached-filter.patch"
 
 # Nova 版额外执行，先核对 Kbuild 连接指向 Nova/kernel
-git -C "$NOVA" apply --check "$AUDIT/patches/nova/nova-maintenance-source.patch"
-git -C "$NOVA" apply "$AUDIT/patches/nova/nova-maintenance-source.patch"
+git -C "$NOVA" apply --check "$AUDIT/patches/nova/nova-builtin-new-maintenance.patch"
+git -C "$NOVA" apply "$AUDIT/patches/nova/nova-builtin-new-maintenance.patch"
+git -C "$KERNEL" apply "$AUDIT/patches/nova/susfs-6.6.165-marble.patch"
 ~~~
 
-Nova 的历史 Kbuild 工作树从内核根目录引用 `Nova/kernel`，`drivers/kernelsu` 指向同一工作树里的 Nova 内核目录。检查 `drivers/Kconfig` 与 `drivers/Makefile` 接入了该目录，避免与公开基线原有的其他 root 实现重复编译。裸 GKI 以 `CONFIG_KSU` 关闭为准。实际渲染的 Android 运行配置保存在 [config/kernels](../config/kernels/)。按之前记录，两个独立冷编译样本与历史 Image 哈希不同、两份符号表均匹配历史归档。本页包含后续源修复的组合步骤，每次重新运行配置和编译验收。 [冷编译记录](../verification/kernel-cold-build.json)
+当前 Nova 变体的源码锁定在 [nova-lock.json](../config/nova-lock.json)（SukiSU-Nova `builtin-new`、susfs4ksu v2.4.0、KernelPatch 0.14.0）。`builtin-new` 是单编译单元布局，`drivers/kernelsu` 指向同一工作树里的 `Nova/kernel`，所以只断言 `drivers/kernelsu/Makefile -ef Nova/kernel/Makefile`，不再检查旧的 Kbuild 入口。历史 r31 的 `nova-maintenance-source.patch` 与 [upstream-lock.json](../config/upstream-lock.json) 的 Nova 条目保留给归档记录，不再用于构建。Nova 专用配置由 `config/kernels/nova-full.fragment` 在共享 thin fragment 之后合并。裸 GKI 以 `CONFIG_KSU` 关闭为准。实际渲染的 Android 运行配置保存在 [config/kernels](../config/kernels/)。按之前记录，两个独立冷编译样本与历史 Image 哈希不同、两份符号表均匹配历史归档。本页包含后续源修复的组合步骤，每次重新运行配置和编译验收。 [冷编译记录](../verification/kernel-cold-build.json)
 
 ~~~sh
 mkdir -p "$KBUILD_OUT"

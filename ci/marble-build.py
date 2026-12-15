@@ -58,7 +58,10 @@ def build(stage):
             "-j" + str(min(6, len(os.sched_getaffinity(0))))]
     nova = os.environ["VARIANT"] == "nova"
     if nova:
-        base.extend(["RELEASE_COMMITS=4008", "KSU_RELEASE_VER=3.0.0", "KSU_BUILD_REF=main"])
+        lock = json.loads((config / "nova-lock.json").read_text())["nova"]
+        base.extend([f"RELEASE_COMMITS={lock['release_commits']}",
+                     f"KSU_RELEASE_VER={lock['release_version']}",
+                     f"KSU_BUILD_REF={lock['branch']}"])
     if stage == "--external":
         if not (out / ".marble-signer").is_file():
             raise ValueError("Missing Image certificate precheck")
@@ -79,10 +82,35 @@ def build(stage):
                 'CONFIG_MODULE_SIG_HASH="sha256"', 'CONFIG_MODULE_SIG_KEY="certs/signing_key.pem"'}
     if required - actual:
         raise ValueError(sorted(required - actual))
+    if nova:
+        required_nova = {"CONFIG_KSU_SUSFS=y", "CONFIG_KPM=y", "CONFIG_KSU_MANUAL_HOOK=y",
+                         "CONFIG_KSU_SUSFS_INLINE_HOOK=y", "CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y",
+                         "CONFIG_KSU_LSM_SECURITY_HOOKS=y",
+                         "CONFIG_KALLSYMS=y", "CONFIG_KALLSYMS_ALL=y"}
+        if required_nova - actual:
+            raise ValueError(sorted(required_nova - actual))
+        # Both alternatives depend on !KSU_SUSFS, so kconfig drops them from
+        # .config entirely once SUSFS is on. Assert absence, not "# ... is not set".
+        for line in actual:
+            if line.startswith(("CONFIG_KSU_HACK_ARM64_BRANCH_LINK", "CONFIG_KSU_TAMPER_SYSCALL_TABLE")):
+                raise ValueError(f"SUSFS-incompatible hook selected: {line}")
+        susfs_off = {"# CONFIG_KSU_SUSFS_INLINE_HOOK is not set",
+                     "# CONFIG_KSU_SUSFS_SUS_PATH is not set",
+                     "# CONFIG_KSU_SUSFS_SUS_MOUNT is not set",
+                     "# CONFIG_KSU_SUSFS_SUS_KSTAT is not set",
+                     "# CONFIG_KSU_SUSFS_SPOOF_UNAME is not set",
+                     "# CONFIG_KSU_SUSFS_ENABLE_LOG is not set",
+                     "# CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS is not set",
+                     "# CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG is not set",
+                     "# CONFIG_KSU_SUSFS_OPEN_REDIRECT is not set",
+                     "# CONFIG_KSU_SUSFS_SUS_MAP is not set",
+                     "# CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER is not set"}
+        if susfs_off & actual:
+            raise ValueError(sorted(susfs_off & actual))
     for line in actual:
-        if (not nova and line.startswith(("CONFIG_KSU", "CONFIG_KERNELSU"))) or line.startswith(("CONFIG_KPM",
-                            "CONFIG_ARCH_HAS_NONLEAF_PMD_YOUNG=")) or (
-                line.startswith("CONFIG_") and "SUSFS" in line):
+        if (not nova and line.startswith(("CONFIG_KSU", "CONFIG_KERNELSU", "CONFIG_KPM"))) or (
+                not nova and line.startswith("CONFIG_") and "SUSFS" in line) or line.startswith(
+                "CONFIG_ARCH_HAS_NONLEAF_PMD_YOUNG="):
             raise ValueError(f"Unexpected root or MGLRU setting: {line}")
     if "CONFIG_QCOM_HYP_CORE_CTL=y" not in actual:
         print("::warning::Haven hyp_core_ctl unavailable on this tree. WALT core_ctl only.", flush=True)

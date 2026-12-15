@@ -6,10 +6,9 @@ root=$RUNNER_TEMP/marble
 mkdir -p "$root"
 cd "$root"
 lock() { jq -er --arg name "$1" --arg field "$2" '.sources[$name][$field]' "$repo/config/upstream-lock.json"; }
-fetch_source() {
-    local dir=$1 url rev
-    url=$(lock "$2" url)
-    rev=$(lock "$2" revision)
+nova_lock() { jq -er --arg name "$1" --arg field "$2" '.[$name][$field]' "$repo/config/nova-lock.json"; }
+fetch_pinned() {
+    local dir=$1 url=$2 rev=$3
     git init -q "$dir"
     for delay in 2 8 16; do
         git -C "$dir" fetch -q --depth=1 --no-tags "$url" "$rev" && break
@@ -18,6 +17,7 @@ fetch_source() {
     git -C "$dir" checkout -q --detach "$rev"
     test "$(git -C "$dir" rev-parse HEAD)" = "$rev"
 }
+fetch_source() { fetch_pinned "$1" "$(lock "$2" url)" "$(lock "$2" revision)"; }
 fetch_source src kernel
 fetch_source modules vendor_modules
 ln -s src sm8450
@@ -38,24 +38,35 @@ git -C modules apply "$repo/patches/thinlto/drivers.patch"
 sha256sum --quiet -c "$repo/config/thinlto-sources.sha256"
 case "$VARIANT" in
 nova)
-fetch_source src/Nova nova
-git -C src/Nova apply "$repo/patches/nova/nova-maintenance-source.patch"
-test -d src/drivers/kernelsu && test ! -L src/drivers/kernelsu
-mv src/drivers/kernelsu "$root/unused-kernelsu"
-ln -s ../Nova/kernel src/drivers/kernelsu
-test src/drivers/kernelsu/Kbuild -ef src/Nova/kernel/Kbuild
-if grep -Eq '^[^#]*susfs_extension\.o' src/Nova/kernel/Kbuild; then
-    echo 'Unexpected SuSFS extension in Nova' >&2
-    exit 1
-fi
+    # The Nova variant builds the builtin-new branch. It is a single-unit
+    # kernel/ tree, not the old drivers/kernelsu Kbuild layout, so the
+    # in-tree drivers/kernelsu slot becomes a symlink to it.
+    fetch_pinned src/Nova "$(nova_lock nova url)" "$(nova_lock nova revision)"
+    echo "$(nova_lock nova maintenance_patch_sha256)  $repo/$(nova_lock nova maintenance_patch)" |
+        sha256sum --quiet -c -
+    git -C src/Nova apply "$repo/$(nova_lock nova maintenance_patch)"
+    test -d src/drivers/kernelsu && test ! -L src/drivers/kernelsu
+    mv src/drivers/kernelsu "$root/unused-kernelsu"
+    ln -s ../Nova/kernel src/drivers/kernelsu
+    test src/drivers/kernelsu/Makefile -ef src/Nova/kernel/Makefile
+    test src/drivers/kernelsu/ksu.c -ef src/Nova/kernel/ksu.c
+    grep -qx 'int __init ksu_init(void)' src/Nova/kernel/ksu.c
+    grep -qx 'config KSU_MANUAL_HOOK' src/Nova/kernel/Kconfig
+    echo "$(nova_lock susfs patch_sha256)  $repo/$(nova_lock susfs patch)" |
+        sha256sum --quiet -c -
+    git -C src apply "$repo/$(nova_lock susfs patch)"
+    test -f src/fs/susfs.c
     ;;
 rootless) ;;
 *) exit 2 ;;
 esac
 cp "$repo/config/kernels/abi_symbollist.raw" src/
 mkdir out
-bash src/scripts/kconfig/merge_config.sh -m -O out "$repo/config/kernels/$VARIANT.config" \
-    "$repo/config/kernels/marble66-thin.fragment"
+fragments=("$repo/config/kernels/$VARIANT.config" "$repo/config/kernels/marble66-thin.fragment")
+if [ "$VARIANT" = nova ]; then
+    fragments+=("$repo/config/kernels/nova-full.fragment")
+fi
+bash src/scripts/kconfig/merge_config.sh -m -O out "${fragments[@]}"
 
 url=$(lock clang url)
 rev=$(lock clang revision)

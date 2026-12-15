@@ -9,7 +9,7 @@
 | 相机 | `CONFIG_MSM_GLOBAL_SYNX=y`，使用 Synx v1 的头和 ABI。FastRPC 节点、用户态库及固件必须配套。测试前后摄 Camera2 PRIVATE/YUV 实际出帧、切换和拍照。 | [Synx 构建差分](../patches/drivers/synx-native-waipio-selection.patch) |
 | 亮度、触控和传感器 | 独立暴露 `light_events`，为目标显示 HAL 保留正确接口，核对手动亮度、自动亮度、唤醒及闪烁。触控、传感器和红外配置随目标 ROM 匹配。 | [ALS 驱动源码](../patches/drivers/als/dsi_display_legacy_als.c)及[本地载荷](VENDOR-INPUTS.zh.md) |
 | NFC | 将普通 NFC 标签读写与系统卡包安全元件会话分开测试。历史候选采用配套 QTEE connector 和兼容库，卡包识别实测通过。 | [载荷路径、基线与替换哈希](../config/vendor-binary-inputs.json) |
-| seccomp | 释放已分离的 seccomp 过滤器，Nova 的调整独立应用。 | [公共补丁](../patches/kernel/seccomp-detached-filter.patch)及[Nova 补丁](../patches/nova/nova-maintenance-source.patch) |
+| seccomp | 释放已分离的 seccomp 过滤器，Nova 的调整独立应用。 | [公共补丁](../patches/kernel/seccomp-detached-filter.patch)及 [builtin-new 维护补丁](../patches/nova/nova-builtin-new-maintenance.patch) |
 | 休眠与跨分区 EIO | 区分休眠未进入和唤醒后 I/O 失败。补足 UFS Qualcomm 恢复和 ICE 时钟／错误处理。尚无所有长期待机场景均通过的记录。 | [UFS／ICE 补丁](../patches/kernel/ufs-resume.patch) |
 | 游戏小窗闪屏 | 结合有／无小窗场景检查 DRM 原子提交和无输出缓冲的空闲显示写回，保留 Sixzone 布局兼容及 CWB 修复。 | [Sixzone](../patches/drivers/sixzone-v17.patch) · [CWB](../patches/drivers/cwb-idle.patch) |
 | IPA、视频与引脚模块 | 按实际提供者配置修正 MDT/SCM、ARM SMMU、MMRM 与虚拟 TLMM 依赖。 | [软依赖源码差分](../patches/drivers/softdep-source-revision.patch) |

@@ -1,0 +1,29 @@
+{
+  "note": "Nova-only build inputs. The historical Nova entry in upstream-lock.json is kept unchanged for archived r31-era records; the Nova variant now builds from this lock.",
+  "kernel_release": "6.6.165-4k-marble-r1",
+  "nova": {
+    "url": "https://github.com/SukiSU-Nova/SukiSU-Nova.git",
+    "branch": "builtin-new",
+    "revision": "5a3ec4145059ed2c4f22c70a16a28a616e104c33",
+    "release_version": "3.0.0",
+    "release_commits": 4687,
+    "version_code": 30686,
+    "version_marker": "v3.0.0-5a3ec414@builtin-new",
+    "maintenance_patch": "patches/nova/nova-builtin-new-maintenance.patch",
+    "maintenance_patch_sha256": "8a1dda46b9df950ab3e186bcdc9938db4f1157e574f6120e8f5ad6bd2aa2c313"
+  },
+  "susfs": {
+    "url": "https://gitlab.com/simonpunk/susfs4ksu.git",
+    "branch": "gki-android15-6.6",
+    "revision": "d7351e7bafb92a4e4ada170c96311ddb7a9b1815",
+    "version": "v2.4.0",
+    "patch": "patches/nova/susfs-6.6.165-marble.patch",
+    "patch_sha256": "522195c68dd3b548a5021e1f93c484b1e60eb30aec14f116048ac60a680ae666"
+  },
+  "kernelpatch": {
+    "url": "https://github.com/SukiSU-Nova/SukiSU_KernelPatch_patch.git",
+    "revision": "1c5b608916357ac86a94cc736e235db1fac4a29d",
+    "version": "0.14.0",
+    "image_version": "0xe00"
+  }
+}

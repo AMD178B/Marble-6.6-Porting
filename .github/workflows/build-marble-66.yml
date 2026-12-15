@@ -64,9 +64,9 @@ jobs:
           df -h "$RUNNER_TEMP"
           (( $(free_kib) >= 25*1024*1024 ))
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends bc bison build-essential ccache flex \
-            kmod libelf-dev libssl-dev libdw-dev liblz4-tool libzstd-dev pahole zstd rsync \
-            libncurses-dev jq python3 python3-cryptography openssl
+          sudo apt-get install -y --no-install-recommends bc bison build-essential ccache cmake flex \
+            gcc-aarch64-linux-gnu kmod libelf-dev libssl-dev libdw-dev liblz4-tool libzstd-dev pahole \
+            zlib1g-dev zstd rsync libncurses-dev jq python3 python3-cryptography openssl
 
       - name: Build pinned DTC and verify signed DTBO before kernel build
         shell: bash
@@ -87,9 +87,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: marble66-${{ matrix.variant }}-${{ runner.os }}-${{ hashFiles('config/upstream-lock.json', 'config/kernels/*') }}-${{ github.sha }}
+          key: marble66-${{ matrix.variant }}-${{ runner.os }}-${{ hashFiles('config/upstream-lock.json', 'config/nova-lock.json', 'config/kernels/*') }}-${{ github.sha }}
           restore-keys: |
-            marble66-${{ runner.os }}-${{ hashFiles('config/upstream-lock.json', 'config/kernels/*') }}-
+            marble66-${{ runner.os }}-${{ hashFiles('config/upstream-lock.json', 'config/nova-lock.json', 'config/kernels/*') }}-
             marble66-${{ runner.os }}-
 
       - name: Restore pinned sources and AOSP Clang
@@ -101,6 +101,36 @@ jobs:
           export CCACHE_BASEDIR="$RUNNER_TEMP/marble"
           ccache -z
           python3 -u ci/marble-build.py --kernel
+
+      - name: Check Nova built-in symbols
+        if: env.VARIANT == 'nova'
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/marble/out"
+          for want in CONFIG_KSU_SUSFS=y CONFIG_KSU_SUSFS_INLINE_HOOK=y CONFIG_KPM=y CONFIG_KSU_MANUAL_HOOK=y; do
+            grep -qx "$want" "$out/.config"
+          done
+          test -s "$out/System.map"
+          for sym in ksu_init ksu_handle_setresuid susfs_init susfs_add_sus_path \
+                     sukisu_kpm_bridge sukisu_compact_find_symbol __arm64_sys_truncate; do
+            # ThinLTO may internalize a global and append ".llvm.<hash>".
+            grep -Eq " [TtDdBbRr] ${sym}(\.llvm\.[0-9]+)?\$" "$out/System.map" || {
+              echo "missing Nova symbol: $sym" >&2
+              exit 1
+            }
+            echo "$sym" >> "$RUNNER_TEMP/nova-symbols.txt"
+          done
+          {
+            echo "## Nova built-in symbols"
+            echo '```'
+            grep -E " [TtDdBbRr] (ksu_init|ksu_handle_setresuid|susfs_init|susfs_add_sus_path|sukisu_kpm_bridge|sukisu_compact_find_symbol|__arm64_sys_truncate)(\.llvm\.[0-9]+)?\$" "$out/System.map"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Apply KernelPatch to the Nova Image
+        if: env.VARIANT == 'nova'
+        run: python3 -u ci/marble-kpm.py
 
       - name: Check Image certificate and signing key
         run: python3 -u ci/marble-verify.py --cert-only
