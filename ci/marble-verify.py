@@ -98,7 +98,10 @@ print("Signed Wi-Fi bytes:", wifi.stat().st_size)
 if not 10_000_000 < wifi.stat().st_size < 20_000_000:
     raise ValueError("Check Wi-Fi debug stripping")
 subprocess.run(["tar", "-I", "zstd -T2 -3", "-cf", dest / "early.tar.zst", "early"], cwd=root, check=True)
-subprocess.run(["python3", repo / "ci/dtbo.py", dest / "dtbo.img"], check=True)
+dtbo = Path(os.environ["RUNNER_TEMP"]) / "verified-dtbo.img"
+shutil.copyfile(dtbo, dest / "dtbo.img")
+if sha256((dest / "dtbo.img").read_bytes()).hexdigest() != "534314b025c7c039e57fc90307218a09e53a32d36bbcb47f964f6c06c8cdfca8":
+    raise ValueError("DTBO changed after preflight")
 summary = f"{len(rows)} CMS signatures verified against Image, 441/441 expected names, vermagic: {magic}"
 print(summary)
 with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:

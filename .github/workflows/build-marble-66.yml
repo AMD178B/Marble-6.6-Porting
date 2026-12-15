@@ -66,7 +66,22 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends bc bison build-essential ccache flex \
             kmod libelf-dev libssl-dev libdw-dev liblz4-tool libzstd-dev pahole zstd rsync \
-            libncurses-dev device-tree-compiler jq python3 openssl
+            libncurses-dev jq python3 python3-cryptography openssl
+
+      - name: Build pinned DTC and verify signed DTBO before kernel build
+        shell: bash
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/dtc-1.7.2"
+          git init -q "$src"
+          for url in https://git.kernel.org/pub/scm/utils/dtc/dtc.git https://kernel.googlesource.com/pub/scm/utils/dtc/dtc; do
+            git -C "$src" fetch --depth=1 "$url" refs/tags/v1.7.2:refs/tags/v1.7.2 && break
+          done
+          git -C "$src" checkout --detach v1.7.2
+          test "$(git -C "$src" rev-parse HEAD)" = 2d10aa2afe35527728db30b35ec491ecb6959e5c
+          make -C "$src" -j2 NO_PYTHON=1 NO_YAML=1 dtc
+          "$src/dtc" --version | grep -E 'DTC 1\.7\.2([^0-9]|$)'
+          /usr/bin/python3 ci/dtbo.py "$src/dtc" "$RUNNER_TEMP/verified-dtbo.img"
 
       - name: Restore ccache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
