@@ -35,6 +35,6 @@
     "commit": "0ad7a9343d6d5b101c34035514f78da107e48a81",
     "source": "https://cdn.kernel.org/pub/linux/kernel/v6.x/incr/patch-6.6.164-165.xz",
     "source_sha256": "8de21a1ac312486e64154754b6c6fbf4d78f68076c6ee40bb48e49e77e8fa44d",
-    "merged_tree": "44dffec35f3ddd4e9ad34f600025c859d920363e"
+    "merged_tree": "1cb3d18fb79b93806f9bfe89eb393a75123c999b"
   }
 }

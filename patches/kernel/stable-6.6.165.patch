@@ -6436,47 +6436,6 @@ index 541d98231..d876b4a36 100644
  		spin_lock(&queue->lock);
  
  		if (unlikely(tfile->detached)) {
-diff --git a/drivers/net/wireguard/device.c b/drivers/net/wireguard/device.c
-index deb9636b0..8e2593852 100644
---- a/drivers/net/wireguard/device.c
-+++ b/drivers/net/wireguard/device.c
-@@ -413,12 +413,11 @@ static struct rtnl_link_ops link_ops __read_mostly = {
- 	.newlink		= wg_newlink,
- };
- 
--static void wg_netns_pre_exit(struct net *net)
-+static void __net_exit wg_netns_exit_rtnl(struct net *net)
- {
- 	struct wg_device *wg;
- 	struct wg_peer *peer;
- 
--	rtnl_lock();
- 	list_for_each_entry(wg, &device_list, device_list) {
- 		if (rcu_access_pointer(wg->creating_net) == net) {
- 			pr_debug("%s: Creating namespace exiting\n", wg->dev->name);
-@@ -431,11 +430,19 @@ static void wg_netns_pre_exit(struct net *net)
- 			mutex_unlock(&wg->device_update_lock);
- 		}
- 	}
--	rtnl_unlock();
- }
- 
--static struct pernet_operations pernet_ops = {
--	.pre_exit = wg_netns_pre_exit
-+static void __net_exit wg_netns_exit_batch_rtnl(struct list_head *net_exit_list,
-+						struct list_head *dev_kill_list)
-+{
-+	struct net *net;
-+
-+	list_for_each_entry(net, net_exit_list, exit_list)
-+		wg_netns_exit_rtnl(net);
-+}
-+
-+static struct pernet_operations pernet_ops __read_mostly = {
-+	.exit_batch_rtnl = wg_netns_exit_batch_rtnl
- };
- 
- int __init wg_device_init(void)
 diff --git a/drivers/net/wireless/ath/ath12k/mac.c b/drivers/net/wireless/ath/ath12k/mac.c
 index fdbb0f4fa..7296a91eb 100644
 --- a/drivers/net/wireless/ath/ath12k/mac.c
@@ -12503,9 +12462,18 @@ index f50a644d8..21f625c2c 100644
  		       int addr_len, int flags);
  int inet_accept(struct socket *sock, struct socket *newsock, int flags,
 diff --git a/include/net/inet_connection_sock.h b/include/net/inet_connection_sock.h
-index 15fa9b253..207aab50f 100644
+index 15fa9b253..e9ec5374c 100644
 --- a/include/net/inet_connection_sock.h
 +++ b/include/net/inet_connection_sock.h
+@@ -138,7 +138,7 @@ struct inet_connection_sock {
+ 	u32			  icsk_probes_tstamp;
+ 	u32			  icsk_user_timeout;
+ 
+-	ANDROID_KABI_RESERVE(1);
++	ANDROID_KABI_USE(1, unsigned char unhashed_state);
+ 
+ 	u64			  icsk_ca_priv[104 / sizeof(u64)];
+ #define ICSK_CA_PRIV_SIZE	  sizeof_field(struct inet_connection_sock, icsk_ca_priv)
 @@ -251,9 +251,10 @@ static inline unsigned long
  inet_csk_rto_backoff(const struct inet_connection_sock *icsk,
  		     unsigned long max_when)
@@ -17325,10 +17293,18 @@ index 0984f3303..34319e94b 100644
  		return NULL;
  
 diff --git a/net/ipv4/inet_connection_sock.c b/net/ipv4/inet_connection_sock.c
-index 64cb7b9e9..bc3775591 100644
+index 64cb7b9e9..09d0b8268 100644
 --- a/net/ipv4/inet_connection_sock.c
 +++ b/net/ipv4/inet_connection_sock.c
-@@ -1300,6 +1300,7 @@ int inet_csk_listen_start(struct sock *sk)
+@@ -1199,6 +1199,7 @@ struct sock *inet_csk_clone_lock(const struct sock *sk,
+ 	if (newsk) {
+ 		struct inet_connection_sock *newicsk = inet_csk(newsk);
+ 
++		newicsk->unhashed_state = 0;
+ 		inet_sk_set_state(newsk, TCP_SYN_RECV);
+ 		newicsk->icsk_bind_hash = NULL;
+ 		newicsk->icsk_bind2_hash = NULL;
+@@ -1300,6 +1301,7 @@ int inet_csk_listen_start(struct sock *sk)
  {
  	struct inet_connection_sock *icsk = inet_csk(sk);
  	struct inet_sock *inet = inet_sk(sk);
@@ -17336,7 +17312,7 @@ index 64cb7b9e9..bc3775591 100644
  	int err;
  
  	err = inet_ulp_can_listen(sk);
-@@ -1316,6 +1317,7 @@ int inet_csk_listen_start(struct sock *sk)
+@@ -1316,6 +1318,7 @@ int inet_csk_listen_start(struct sock *sk)
  	 * It is OK, because this socket enters to hash table only
  	 * after validation is complete.
  	 */
@@ -17344,7 +17320,7 @@ index 64cb7b9e9..bc3775591 100644
  	inet_sk_state_store(sk, TCP_LISTEN);
  	err = sk->sk_prot->get_port(sk, inet->inet_num);
  	if (!err) {
-@@ -1326,6 +1328,11 @@ int inet_csk_listen_start(struct sock *sk)
+@@ -1326,6 +1329,11 @@ int inet_csk_listen_start(struct sock *sk)
  
  		if (likely(!err))
  			return 0;
@@ -17356,6 +17332,69 @@ index 64cb7b9e9..bc3775591 100644
  	}
  
  	inet_sk_set_state(sk, TCP_CLOSE);
+diff --git a/net/ipv4/inet_hashtables.c b/net/ipv4/inet_hashtables.c
+index f3430f96d..1ca4a6cb2 100644
+--- a/net/ipv4/inet_hashtables.c
++++ b/net/ipv4/inet_hashtables.c
+@@ -748,6 +748,11 @@ int __inet_hash(struct sock *sk, struct sock *osk)
+ 		return 0;
+ 	}
+ 	WARN_ON(!sk_unhashed(sk));
++
++	if (unlikely(inet_csk(sk)->unhashed_state &&
++		     inet_csk(sk)->unhashed_state != TCP_LISTEN))
++		return -EINVAL;
++
+ 	ilb2 = inet_lhash2_bucket_sk(hashinfo, sk);
+ 
+ 	spin_lock(&ilb2->lock);
+@@ -801,6 +806,8 @@ void inet_unhash(struct sock *sk)
+ 			return;
+ 		}
+ 
++		inet_csk(sk)->unhashed_state = sk->sk_state;
++
+ 		if (rcu_access_pointer(sk->sk_reuseport_cb))
+ 			reuseport_stop_listen_sock(sk);
+ 
+@@ -815,6 +822,7 @@ void inet_unhash(struct sock *sk)
+ 			spin_unlock_bh(lock);
+ 			return;
+ 		}
++		inet_csk(sk)->unhashed_state = sk->sk_state;
+ 		__sk_nulls_del_node_init_rcu(sk);
+ 		sock_prot_inuse_add(sock_net(sk), sk->sk_prot, -1);
+ 		spin_unlock_bh(lock);
+@@ -1021,6 +1029,9 @@ int __inet_hash_connect(struct inet_timewait_death_row *death_row,
+ 	int l3mdev;
+ 	u32 index;
+ 
++	if (unlikely(inet_csk(sk)->unhashed_state == TCP_LISTEN))
++		return -EINVAL;
++
+ 	if (port) {
+ 		local_bh_disable();
+ 		ret = check_established(death_row, sk, port, NULL);
+diff --git a/net/ipv4/inet_timewait_sock.c b/net/ipv4/inet_timewait_sock.c
+index fff531442..79d04f14e 100644
+--- a/net/ipv4/inet_timewait_sock.c
++++ b/net/ipv4/inet_timewait_sock.c
+@@ -114,11 +114,13 @@ static void inet_twsk_add_bind2_node(struct inet_timewait_sock *tw,
+ void inet_twsk_hashdance(struct inet_timewait_sock *tw, struct sock *sk,
+ 			   struct inet_hashinfo *hashinfo)
+ {
+-	const struct inet_sock *inet = inet_sk(sk);
+-	const struct inet_connection_sock *icsk = inet_csk(sk);
+ 	struct inet_ehash_bucket *ehead = inet_ehash_bucket(hashinfo, sk->sk_hash);
+ 	spinlock_t *lock = inet_ehash_lockp(hashinfo, sk->sk_hash);
++	struct inet_connection_sock *icsk = inet_csk(sk);
+ 	struct inet_bind_hashbucket *bhead, *bhead2;
++	const struct inet_sock *inet = inet_sk(sk);
++
++	icsk->unhashed_state = sk->sk_state;
+ 
+ 	/* Step 1: Put TW into bind hash. Original socket stays there too.
+ 	   Note, that any socket with inet->num != 0 MUST be bound in
 diff --git a/net/ipv4/ipmr.c b/net/ipv4/ipmr.c
 index f73ff36c6..b1a53f400 100644
 --- a/net/ipv4/ipmr.c
