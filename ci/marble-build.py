@@ -71,6 +71,10 @@ def build(stage):
                 "CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE=m", "CONFIG_SCHED_WALT=m",
                 "# CONFIG_LTO_NONE is not set", "CONFIG_KSU=y" if nova else "# CONFIG_KSU is not set",
                 "CONFIG_LRU_GEN=y", "CONFIG_LRU_GEN_ENABLED=y", "CONFIG_ARM64_HW_AFDBM=y",
+                "CONFIG_ZRAM=m", "CONFIG_ZRAM_DEF_COMP_LZ4=y", 'CONFIG_ZRAM_DEF_COMP="lz4"',
+                "CONFIG_ZRAM_WRITEBACK=y", "CONFIG_ZRAM_MEMORY_TRACKING=y",
+                "CONFIG_ZRAM_TRACK_ENTRY_ACTIME=y", "CONFIG_ZRAM_MULTI_COMP=y",
+                "CONFIG_CRYPTO_LZ4=y", "CONFIG_CRYPTO_LZ4HC=y", "CONFIG_CRYPTO_ZSTD=y",
                 "CONFIG_MODULE_SIG=y", "CONFIG_MODULE_SIG_ALL=y", "CONFIG_MODULE_SIG_SHA256=y",
                 'CONFIG_MODULE_SIG_HASH="sha256"', 'CONFIG_MODULE_SIG_KEY="certs/signing_key.pem"'}
     if required - actual:
