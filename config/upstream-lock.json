@@ -1,10 +1,10 @@
 {
-  "kernel_release": "6.6.144-4k-marble-r1",
+  "kernel_release": "6.6.165-4k-marble-r1",
   "sources": {
     "kernel": {
       "url": "https://github.com/tgiraud2007/android_kernel_xiaomi_sm8450-6.6.git",
       "branch": "seventeen",
-      "revision": "225ffe72c6f3d2a285bb682b33157d9b85daf52b"
+      "revision": "828187e31c110a2b29df6927cf7e07aaaf287242"
     },
     "vendor_modules": {
       "url": "https://github.com/tgiraud2007/android_kernel_xiaomi_sm8450-modules-6.6.git",
@@ -29,5 +29,12 @@
       "revision": "921f6da692b1ffc96a0daa7e741373f0089d40b0",
       "toolchain": "clang-r510928"
     }
+  },
+  "stable": {
+    "tag": "v6.6.165",
+    "commit": "0ad7a9343d6d5b101c34035514f78da107e48a81",
+    "source": "https://cdn.kernel.org/pub/linux/kernel/v6.x/incr/patch-6.6.164-165.xz",
+    "source_sha256": "8de21a1ac312486e64154754b6c6fbf4d78f68076c6ee40bb48e49e77e8fa44d",
+    "merged_tree": "44dffec35f3ddd4e9ad34f600025c859d920363e"
   }
 }
