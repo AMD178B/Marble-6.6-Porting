@@ -12272,10 +12272,20 @@ index 5d3a4fdeb..7d109e413 100644
  };
  
 diff --git a/include/net/bluetooth/hci_core.h b/include/net/bluetooth/hci_core.h
-index 1b9e33de9..212f1cf5c 100644
+index 1b9e33de9..5ebd6d7a9 100644
 --- a/include/net/bluetooth/hci_core.h
 +++ b/include/net/bluetooth/hci_core.h
-@@ -1001,6 +1001,7 @@ enum {
+@@ -678,7 +678,8 @@ struct hci_dev {
+ 				     struct bt_codec *codec, __u8 *vnd_len,
+ 				     __u8 **vnd_data);
+ 
+-	ANDROID_KABI_RESERVE(1);
++	/* OEM mutex exceeds the four reserve slots. Store it after driver data. */
++	ANDROID_KABI_USE(1, struct mutex *mgmt_pending_lock);
+ 	ANDROID_KABI_RESERVE(2);
+ 	ANDROID_KABI_RESERVE(3);
+ 	ANDROID_KABI_RESERVE(4);
+@@ -1001,6 +1002,7 @@ enum {
  	HCI_CONN_BIG_SYNC_FAILED,
  	HCI_CONN_PA_SYNC,
  	HCI_CONN_PA_SYNC_FAILED,
@@ -15200,6 +15210,39 @@ index cc66e231c..0af30c765 100644
  
  		return tvlv_handler->mcast_handler(bat_priv, skb);
  	}
+diff --git a/net/bluetooth/hci_core.c b/net/bluetooth/hci_core.c
+index 618ef29c8..438a71ffc 100644
+--- a/net/bluetooth/hci_core.c
++++ b/net/bluetooth/hci_core.c
+@@ -2434,18 +2434,21 @@ static int hci_suspend_notifier(struct notifier_block *nb, unsigned long action,
+ struct hci_dev *hci_alloc_dev_priv(int sizeof_priv)
+ {
+ 	struct hci_dev *hdev;
+-	unsigned int alloc_size;
++	size_t lock_offset;
+ 
+-	alloc_size = sizeof(*hdev);
+-	if (sizeof_priv) {
+-		/* Fixme: May need ALIGN-ment? */
+-		alloc_size += sizeof_priv;
+-	}
++	if (sizeof_priv < 0)
++		return NULL;
+ 
+-	hdev = kzalloc(alloc_size, GFP_KERNEL);
++	/* Keep hci_get_priv() and both device release paths unchanged. */
++	lock_offset = ALIGN(sizeof(*hdev) + (size_t)sizeof_priv,
++			    __alignof__(struct mutex));
++	hdev = kzalloc(lock_offset + sizeof(struct mutex), GFP_KERNEL);
+ 	if (!hdev)
+ 		return NULL;
+ 
++	hdev->mgmt_pending_lock = (struct mutex *)((u8 *)hdev + lock_offset);
++	mutex_init(hdev->mgmt_pending_lock);
++
+ 	hdev->pkt_type  = (HCI_DM1 | HCI_DH1 | HCI_HV1);
+ 	hdev->esco_type = (ESCO_HV1);
+ 	hdev->link_mode = (HCI_LM_ACCEPT);
 diff --git a/net/bluetooth/hci_debugfs.c b/net/bluetooth/hci_debugfs.c
 index 12e8fe339..b6db46cf0 100644
 --- a/net/bluetooth/hci_debugfs.c
@@ -16132,10 +16175,452 @@ index 93b32e539..a913e92c3 100644
  
  /* Append fragment into frame respecting the maximum len of rx_skb */
 diff --git a/net/bluetooth/mgmt.c b/net/bluetooth/mgmt.c
-index 7bfcf895a..62d4abe6a 100644
+index 7bfcf895a..99d0fdcb3 100644
 --- a/net/bluetooth/mgmt.c
 +++ b/net/bluetooth/mgmt.c
-@@ -4008,22 +4008,34 @@ static int user_passkey_neg_reply(struct sock *sk, struct hci_dev *hdev,
+@@ -1403,8 +1403,7 @@ static void mgmt_set_powered_complete(struct hci_dev *hdev, void *data, int err)
+ 	struct mgmt_mode *cp;
+ 
+ 	/* Make sure cmd still outstanding. */
+-	if (err == -ECANCELED ||
+-	    cmd != pending_find(MGMT_OP_SET_POWERED, hdev))
++	if (err == -ECANCELED || !mgmt_pending_valid(hdev, cmd))
+ 		return;
+ 
+ 	cp = cmd->param;
+@@ -1431,23 +1430,29 @@ static void mgmt_set_powered_complete(struct hci_dev *hdev, void *data, int err)
+ 				mgmt_status(err));
+ 	}
+ 
+-	mgmt_pending_remove(cmd);
++	mgmt_pending_free(cmd);
+ }
+ 
+ static int set_powered_sync(struct hci_dev *hdev, void *data)
+ {
+ 	struct mgmt_pending_cmd *cmd = data;
+-	struct mgmt_mode *cp;
++	struct mgmt_mode cp;
++
++	mutex_lock(hdev->mgmt_pending_lock);
+ 
+ 	/* Make sure cmd still outstanding. */
+-	if (cmd != pending_find(MGMT_OP_SET_POWERED, hdev))
++	if (!__mgmt_pending_listed(hdev, cmd)) {
++		mutex_unlock(hdev->mgmt_pending_lock);
+ 		return -ECANCELED;
++	}
+ 
+-	cp = cmd->param;
++	memcpy(&cp, cmd->param, sizeof(cp));
++
++	mutex_unlock(hdev->mgmt_pending_lock);
+ 
+ 	BT_DBG("%s", hdev->name);
+ 
+-	return hci_set_powered_sync(hdev, cp->val);
++	return hci_set_powered_sync(hdev, cp.val);
+ }
+ 
+ static int set_powered(struct sock *sk, struct hci_dev *hdev, void *data,
+@@ -1518,22 +1523,17 @@ static void settings_rsp(struct mgmt_pending_cmd *cmd, void *data)
+ 
+ 	send_settings_rsp(cmd->sk, cmd->opcode, match->hdev);
+ 
+-	list_del(&cmd->list);
+-
+ 	if (match->sk == NULL) {
+ 		match->sk = cmd->sk;
+ 		sock_hold(match->sk);
+ 	}
+-
+-	mgmt_pending_free(cmd);
+ }
+ 
+ static void cmd_status_rsp(struct mgmt_pending_cmd *cmd, void *data)
+ {
+ 	u8 *status = data;
+ 
+-	mgmt_cmd_status(cmd->sk, cmd->index, cmd->opcode, *status);
+-	mgmt_pending_remove(cmd);
++	mgmt_cmd_status(cmd->sk, cmd->hdev->id, cmd->opcode, *status);
+ }
+ 
+ static void cmd_complete_rsp(struct mgmt_pending_cmd *cmd, void *data)
+@@ -1547,8 +1547,6 @@ static void cmd_complete_rsp(struct mgmt_pending_cmd *cmd, void *data)
+ 
+ 	if (cmd->cmd_complete) {
+ 		cmd->cmd_complete(cmd, match->mgmt_status);
+-		mgmt_pending_remove(cmd);
+-
+ 		return;
+ 	}
+ 
+@@ -1557,13 +1555,13 @@ static void cmd_complete_rsp(struct mgmt_pending_cmd *cmd, void *data)
+ 
+ static int generic_cmd_complete(struct mgmt_pending_cmd *cmd, u8 status)
+ {
+-	return mgmt_cmd_complete(cmd->sk, cmd->index, cmd->opcode, status,
++	return mgmt_cmd_complete(cmd->sk, cmd->hdev->id, cmd->opcode, status,
+ 				 cmd->param, cmd->param_len);
+ }
+ 
+ static int addr_cmd_complete(struct mgmt_pending_cmd *cmd, u8 status)
+ {
+-	return mgmt_cmd_complete(cmd->sk, cmd->index, cmd->opcode, status,
++	return mgmt_cmd_complete(cmd->sk, cmd->hdev->id, cmd->opcode, status,
+ 				 cmd->param, sizeof(struct mgmt_addr_info));
+ }
+ 
+@@ -1595,15 +1593,14 @@ static void mgmt_set_discoverable_complete(struct hci_dev *hdev, void *data,
+ 	bt_dev_dbg(hdev, "err %d", err);
+ 
+ 	/* Make sure cmd still outstanding. */
+-	if (err == -ECANCELED ||
+-	    cmd != pending_find(MGMT_OP_SET_DISCOVERABLE, hdev))
++	if (err == -ECANCELED || !mgmt_pending_valid(hdev, cmd))
+ 		return;
+ 
+ 	hci_dev_lock(hdev);
+ 
+ 	if (err) {
+ 		u8 mgmt_err = mgmt_status(err);
+-		mgmt_cmd_status(cmd->sk, cmd->index, cmd->opcode, mgmt_err);
++		mgmt_cmd_status(cmd->sk, cmd->hdev->id, cmd->opcode, mgmt_err);
+ 		hci_dev_clear_flag(hdev, HCI_LIMITED_DISCOVERABLE);
+ 		goto done;
+ 	}
+@@ -1618,12 +1615,15 @@ static void mgmt_set_discoverable_complete(struct hci_dev *hdev, void *data,
+ 	new_settings(hdev, cmd->sk);
+ 
+ done:
+-	mgmt_pending_remove(cmd);
++	mgmt_pending_free(cmd);
+ 	hci_dev_unlock(hdev);
+ }
+ 
+ static int set_discoverable_sync(struct hci_dev *hdev, void *data)
+ {
++	if (!mgmt_pending_listed(hdev, data))
++		return -ECANCELED;
++
+ 	BT_DBG("%s", hdev->name);
+ 
+ 	return hci_update_discoverable_sync(hdev);
+@@ -1770,15 +1770,14 @@ static void mgmt_set_connectable_complete(struct hci_dev *hdev, void *data,
+ 	bt_dev_dbg(hdev, "err %d", err);
+ 
+ 	/* Make sure cmd still outstanding. */
+-	if (err == -ECANCELED ||
+-	    cmd != pending_find(MGMT_OP_SET_CONNECTABLE, hdev))
++	if (err == -ECANCELED || !mgmt_pending_valid(hdev, cmd))
+ 		return;
+ 
+ 	hci_dev_lock(hdev);
+ 
+ 	if (err) {
+ 		u8 mgmt_err = mgmt_status(err);
+-		mgmt_cmd_status(cmd->sk, cmd->index, cmd->opcode, mgmt_err);
++		mgmt_cmd_status(cmd->sk, cmd->hdev->id, cmd->opcode, mgmt_err);
+ 		goto done;
+ 	}
+ 
+@@ -1787,7 +1786,7 @@ static void mgmt_set_connectable_complete(struct hci_dev *hdev, void *data,
+ 
+ done:
+ 	if (cmd)
+-		mgmt_pending_remove(cmd);
++		mgmt_pending_free(cmd);
+ 
+ 	hci_dev_unlock(hdev);
+ }
+@@ -1823,6 +1822,9 @@ static int set_connectable_update_settings(struct hci_dev *hdev,
+ 
+ static int set_connectable_sync(struct hci_dev *hdev, void *data)
+ {
++	if (!mgmt_pending_listed(hdev, data))
++		return -ECANCELED;
++
+ 	BT_DBG("%s", hdev->name);
+ 
+ 	return hci_update_connectable_sync(hdev);
+@@ -1999,14 +2001,17 @@ static void set_ssp_complete(struct hci_dev *hdev, void *data, int err)
+ {
+ 	struct cmd_lookup match = { NULL, hdev };
+ 	struct mgmt_pending_cmd *cmd = data;
+-	struct mgmt_mode *cp = cmd->param;
+-	u8 enable = cp->val;
++	struct mgmt_mode *cp;
++	u8 enable;
+ 	bool changed;
+ 
+ 	/* Make sure cmd still outstanding. */
+-	if (err == -ECANCELED || cmd != pending_find(MGMT_OP_SET_SSP, hdev))
++	if (err == -ECANCELED || !mgmt_pending_valid(hdev, cmd))
+ 		return;
+ 
++	cp = cmd->param;
++	enable = cp->val;
++
+ 	if (err) {
+ 		u8 mgmt_err = mgmt_status(err);
+ 
+@@ -2015,8 +2020,8 @@ static void set_ssp_complete(struct hci_dev *hdev, void *data, int err)
+ 			new_settings(hdev, NULL);
+ 		}
+ 
+-		mgmt_pending_foreach(MGMT_OP_SET_SSP, hdev, cmd_status_rsp,
+-				     &mgmt_err);
++		mgmt_cmd_status(cmd->sk, cmd->hdev->id, cmd->opcode, mgmt_err);
++		mgmt_pending_free(cmd);
+ 		return;
+ 	}
+ 
+@@ -2026,7 +2031,7 @@ static void set_ssp_complete(struct hci_dev *hdev, void *data, int err)
+ 		changed = hci_dev_test_and_clear_flag(hdev, HCI_SSP_ENABLED);
+ 	}
+ 
+-	mgmt_pending_foreach(MGMT_OP_SET_SSP, hdev, settings_rsp, &match);
++	settings_rsp(cmd, &match);
+ 
+ 	if (changed)
+ 		new_settings(hdev, match.sk);
+@@ -2035,19 +2040,31 @@ static void set_ssp_complete(struct hci_dev *hdev, void *data, int err)
+ 		sock_put(match.sk);
+ 
+ 	hci_update_eir_sync(hdev);
++	mgmt_pending_free(cmd);
+ }
+ 
+ static int set_ssp_sync(struct hci_dev *hdev, void *data)
+ {
+ 	struct mgmt_pending_cmd *cmd = data;
+-	struct mgmt_mode *cp = cmd->param;
++	struct mgmt_mode cp;
+ 	bool changed = false;
+ 	int err;
+ 
+-	if (cp->val)
++	mutex_lock(hdev->mgmt_pending_lock);
++
++	if (!__mgmt_pending_listed(hdev, cmd)) {
++		mutex_unlock(hdev->mgmt_pending_lock);
++		return -ECANCELED;
++	}
++
++	memcpy(&cp, cmd->param, sizeof(cp));
++
++	mutex_unlock(hdev->mgmt_pending_lock);
++
++	if (cp.val)
+ 		changed = !hci_dev_test_and_set_flag(hdev, HCI_SSP_ENABLED);
+ 
+-	err = hci_write_ssp_mode_sync(hdev, cp->val);
++	err = hci_write_ssp_mode_sync(hdev, cp.val);
+ 
+ 	if (!err && changed)
+ 		hci_dev_clear_flag(hdev, HCI_SSP_ENABLED);
+@@ -2140,32 +2157,50 @@ static int set_hs(struct sock *sk, struct hci_dev *hdev, void *data, u16 len)
+ 
+ static void set_le_complete(struct hci_dev *hdev, void *data, int err)
+ {
++	struct mgmt_pending_cmd *cmd = data;
+ 	struct cmd_lookup match = { NULL, hdev };
+ 	u8 status = mgmt_status(err);
+ 
+ 	bt_dev_dbg(hdev, "err %d", err);
+ 
+-	if (status) {
+-		mgmt_pending_foreach(MGMT_OP_SET_LE, hdev, cmd_status_rsp,
+-							&status);
++	if (err == -ECANCELED || !mgmt_pending_valid(hdev, data))
+ 		return;
++
++	if (status) {
++		mgmt_cmd_status(cmd->sk, cmd->hdev->id, cmd->opcode, status);
++		goto done;
+ 	}
+ 
+-	mgmt_pending_foreach(MGMT_OP_SET_LE, hdev, settings_rsp, &match);
++	settings_rsp(cmd, &match);
+ 
+ 	new_settings(hdev, match.sk);
+ 
+ 	if (match.sk)
+ 		sock_put(match.sk);
++
++done:
++	mgmt_pending_free(cmd);
+ }
+ 
+ static int set_le_sync(struct hci_dev *hdev, void *data)
+ {
+ 	struct mgmt_pending_cmd *cmd = data;
+-	struct mgmt_mode *cp = cmd->param;
+-	u8 val = !!cp->val;
++	struct mgmt_mode cp;
++	u8 val;
+ 	int err;
+ 
++	mutex_lock(hdev->mgmt_pending_lock);
++
++	if (!__mgmt_pending_listed(hdev, cmd)) {
++		mutex_unlock(hdev->mgmt_pending_lock);
++		return -ECANCELED;
++	}
++
++	memcpy(&cp, cmd->param, sizeof(cp));
++	val = !!cp.val;
++
++	mutex_unlock(hdev->mgmt_pending_lock);
++
+ 	if (!val) {
+ 		hci_clear_adv_instance_sync(hdev, NULL, 0x00, true);
+ 
+@@ -2207,23 +2242,46 @@ static void set_mesh_complete(struct hci_dev *hdev, void *data, int err)
+ {
+ 	struct mgmt_pending_cmd *cmd = data;
+ 	u8 status = mgmt_status(err);
+-	struct sock *sk = cmd->sk;
++	struct sock *sk;
+ 
+-	if (status) {
+-		mgmt_pending_foreach(MGMT_OP_SET_MESH_RECEIVER, hdev,
+-				     cmd_status_rsp, &status);
++	if (err == -ECANCELED || !mgmt_pending_valid(hdev, cmd))
+ 		return;
++
++	sk = cmd->sk;
++
++	if (status) {
++		mgmt_cmd_status(cmd->sk, hdev->id, cmd->opcode, status);
++		goto done;
+ 	}
+ 
+-	mgmt_pending_remove(cmd);
+ 	mgmt_cmd_complete(sk, hdev->id, MGMT_OP_SET_MESH_RECEIVER, 0, NULL, 0);
++
++done:
++	mgmt_pending_free(cmd);
+ }
+ 
+ static int set_mesh_sync(struct hci_dev *hdev, void *data)
+ {
+ 	struct mgmt_pending_cmd *cmd = data;
+-	struct mgmt_cp_set_mesh *cp = cmd->param;
+-	size_t len = cmd->param_len;
++	union {
++		struct mgmt_cp_set_mesh cp;
++		u8 buf[sizeof(struct mgmt_cp_set_mesh) +
++		       sizeof(hdev->mesh_ad_types)];
++	} u = {};
++	struct mgmt_cp_set_mesh *cp = &u.cp;
++	size_t len;
++
++	mutex_lock(hdev->mgmt_pending_lock);
++
++	if (!__mgmt_pending_listed(hdev, cmd)) {
++		mutex_unlock(hdev->mgmt_pending_lock);
++		return -ECANCELED;
++	}
++
++	len = cmd->param_len;
++	memcpy(u.buf, cmd->param, min(sizeof(u.buf), len));
++
++	mutex_unlock(hdev->mgmt_pending_lock);
+ 
+ 	memset(hdev->mesh_ad_types, 0, sizeof(hdev->mesh_ad_types));
+ 
+@@ -2235,7 +2293,7 @@ static int set_mesh_sync(struct hci_dev *hdev, void *data)
+ 	hdev->le_scan_interval = __le16_to_cpu(cp->period);
+ 	hdev->le_scan_window = __le16_to_cpu(cp->window);
+ 
+-	len -= sizeof(*cp);
++	len -= sizeof(struct mgmt_cp_set_mesh);
+ 
+ 	/* If filters don't fit, forward all adv pkts */
+ 	if (len <= sizeof(hdev->mesh_ad_types))
+@@ -2745,6 +2803,8 @@ static bool pending_eir_or_class(struct hci_dev *hdev)
+ 	struct mgmt_pending_cmd *cmd;
+ 	bool pending = false;
+ 
++	mutex_lock(hdev->mgmt_pending_lock);
++
+ 	list_for_each_entry(cmd, &hdev->mgmt_pending, list) {
+ 		switch (cmd->opcode) {
+ 		case MGMT_OP_ADD_UUID:
+@@ -2760,6 +2820,8 @@ static bool pending_eir_or_class(struct hci_dev *hdev)
+ 			break;
+ 	}
+ 
++	mutex_unlock(hdev->mgmt_pending_lock);
++
+ 	return pending;
+ }
+ 
+@@ -2788,7 +2850,7 @@ static void mgmt_class_complete(struct hci_dev *hdev, void *data, int err)
+ 
+ 	bt_dev_dbg(hdev, "err %d", err);
+ 
+-	mgmt_cmd_complete(cmd->sk, cmd->index, cmd->opcode,
++	mgmt_cmd_complete(cmd->sk, cmd->hdev->id, cmd->opcode,
+ 			  mgmt_status(err), hdev->dev_class, 3);
+ 
+ 	mgmt_pending_free(cmd);
+@@ -3571,6 +3633,8 @@ static struct mgmt_pending_cmd *remove_pairing(struct hci_conn *conn)
+ 	struct hci_dev *hdev = conn->hdev;
+ 	struct mgmt_pending_cmd *cmd;
+ 
++	mutex_lock(hdev->mgmt_pending_lock);
++
+ 	list_for_each_entry(cmd, &hdev->mgmt_pending, list) {
+ 		if (cmd->opcode != MGMT_OP_PAIR_DEVICE)
+ 			continue;
+@@ -3579,9 +3643,12 @@ static struct mgmt_pending_cmd *remove_pairing(struct hci_conn *conn)
+ 			continue;
+ 
+ 		list_del(&cmd->list);
++		mutex_unlock(hdev->mgmt_pending_lock);
+ 		return cmd;
+ 	}
+ 
++	mutex_unlock(hdev->mgmt_pending_lock);
++
+ 	return NULL;
+ }
+ 
+@@ -3591,6 +3658,8 @@ static struct mgmt_pending_cmd *remove_pairing_by_addr(struct hci_dev *hdev,
+ 	struct mgmt_pending_cmd *cmd;
+ 	struct hci_conn *conn;
+ 
++	mutex_lock(hdev->mgmt_pending_lock);
++
+ 	list_for_each_entry(cmd, &hdev->mgmt_pending, list) {
+ 		if (cmd->opcode != MGMT_OP_PAIR_DEVICE)
+ 			continue;
+@@ -3600,9 +3669,12 @@ static struct mgmt_pending_cmd *remove_pairing_by_addr(struct hci_dev *hdev,
+ 			continue;
+ 
+ 		list_del(&cmd->list);
++		mutex_unlock(hdev->mgmt_pending_lock);
+ 		return cmd;
+ 	}
+ 
++	mutex_unlock(hdev->mgmt_pending_lock);
++
+ 	return NULL;
+ }
+ 
+@@ -3615,7 +3687,7 @@ static int pairing_complete(struct mgmt_pending_cmd *cmd, u8 status)
+ 	bacpy(&rp.addr.bdaddr, &conn->dst);
+ 	rp.addr.type = link_to_bdaddr(conn->type, conn->dst_type);
+ 
+-	err = mgmt_cmd_complete(cmd->sk, cmd->index, MGMT_OP_PAIR_DEVICE,
++	err = mgmt_cmd_complete(cmd->sk, cmd->hdev->id, MGMT_OP_PAIR_DEVICE,
+ 				status, &rp, sizeof(rp));
+ 
+ 	/* So we don't get further callbacks for this connection */
+@@ -4008,22 +4080,34 @@ static int user_passkey_neg_reply(struct sock *sk, struct hci_dev *hdev,
  static int adv_expire_sync(struct hci_dev *hdev, u32 flags)
  {
  	struct adv_info *adv_instance;
@@ -16159,7 +16644,8 @@ index 7bfcf895a..62d4abe6a 100644
  	if (!adv_instance)
 -		return 0;
 +		goto unlock;
-+
+ 
+-	hci_schedule_adv_instance_sync(hdev, adv_instance->instance, true);
 +	instance = adv_instance->instance;
 +
 +	hci_dev_unlock(hdev);
@@ -16167,19 +16653,248 @@ index 7bfcf895a..62d4abe6a 100644
 +	hci_schedule_adv_instance_sync(hdev, instance, true);
 +
 +	return 0;
- 
--	hci_schedule_adv_instance_sync(hdev, adv_instance->instance, true);
++
 +unlock:
 +	hci_dev_unlock(hdev);
  
  	return 0;
  }
-@@ -6378,12 +6390,29 @@ static void stop_discovery_complete(struct hci_dev *hdev, void *data, int err)
+@@ -4036,15 +4120,16 @@ static int name_changed_sync(struct hci_dev *hdev, void *data)
+ static void set_name_complete(struct hci_dev *hdev, void *data, int err)
+ {
+ 	struct mgmt_pending_cmd *cmd = data;
+-	struct mgmt_cp_set_local_name *cp = cmd->param;
++	struct mgmt_cp_set_local_name *cp;
+ 	u8 status = mgmt_status(err);
  
  	bt_dev_dbg(hdev, "err %d", err);
  
-+	hci_dev_lock(hdev);
+-	if (err == -ECANCELED ||
+-	    cmd != pending_find(MGMT_OP_SET_LOCAL_NAME, hdev))
++	if (err == -ECANCELED || !mgmt_pending_valid(hdev, cmd))
+ 		return;
+ 
++	cp = cmd->param;
 +
+ 	if (status) {
+ 		mgmt_cmd_status(cmd->sk, hdev->id, MGMT_OP_SET_LOCAL_NAME,
+ 				status);
+@@ -4056,16 +4141,27 @@ static void set_name_complete(struct hci_dev *hdev, void *data, int err)
+ 			hci_cmd_sync_queue(hdev, name_changed_sync, NULL, NULL);
+ 	}
+ 
+-	mgmt_pending_remove(cmd);
++	mgmt_pending_free(cmd);
+ }
+ 
+ static int set_name_sync(struct hci_dev *hdev, void *data)
+ {
+ 	struct mgmt_pending_cmd *cmd = data;
+-	struct mgmt_cp_set_local_name *cp = cmd->param;
++	struct mgmt_cp_set_local_name cp;
++
++	mutex_lock(hdev->mgmt_pending_lock);
++
++	if (!__mgmt_pending_listed(hdev, cmd)) {
++		mutex_unlock(hdev->mgmt_pending_lock);
++		return -ECANCELED;
++	}
++
++	memcpy(&cp, cmd->param, sizeof(cp));
++
++	mutex_unlock(hdev->mgmt_pending_lock);
+ 
+ 	if (lmp_bredr_capable(hdev)) {
+-		hci_update_name_sync(hdev, cp->name);
++		hci_update_name_sync(hdev, cp.name);
+ 		hci_update_eir_sync(hdev);
+ 	}
+ 
+@@ -4223,12 +4319,10 @@ int mgmt_phy_configuration_changed(struct hci_dev *hdev, struct sock *skip)
+ static void set_default_phy_complete(struct hci_dev *hdev, void *data, int err)
+ {
+ 	struct mgmt_pending_cmd *cmd = data;
+-	struct sk_buff *skb = cmd->skb;
++	struct sk_buff *skb;
+ 	u8 status = mgmt_status(err);
+ 
+-	if (err == -ECANCELED ||
+-	    cmd != pending_find(MGMT_OP_SET_PHY_CONFIGURATION, hdev))
+-		return;
++	skb = cmd->skb;
+ 
+ 	if (!status) {
+ 		if (!skb)
+@@ -4255,7 +4349,7 @@ static void set_default_phy_complete(struct hci_dev *hdev, void *data, int err)
+ 	if (skb && !IS_ERR(skb))
+ 		kfree_skb(skb);
+ 
+-	mgmt_pending_remove(cmd);
++	mgmt_pending_free(cmd);
+ }
+ 
+ static int set_default_phy_sync(struct hci_dev *hdev, void *data)
+@@ -4263,7 +4357,9 @@ static int set_default_phy_sync(struct hci_dev *hdev, void *data)
+ 	struct mgmt_pending_cmd *cmd = data;
+ 	struct mgmt_cp_set_phy_configuration *cp = cmd->param;
+ 	struct hci_cp_le_set_default_phy cp_phy;
+-	u32 selected_phys = __le32_to_cpu(cp->selected_phys);
++	u32 selected_phys;
++
++	selected_phys = __le32_to_cpu(cp->selected_phys);
+ 
+ 	memset(&cp_phy, 0, sizeof(cp_phy));
+ 
+@@ -4403,7 +4499,7 @@ static int set_phy_configuration(struct sock *sk, struct hci_dev *hdev,
+ 		goto unlock;
+ 	}
+ 
+-	cmd = mgmt_pending_add(sk, MGMT_OP_SET_PHY_CONFIGURATION, hdev, data,
++	cmd = mgmt_pending_new(sk, MGMT_OP_SET_PHY_CONFIGURATION, hdev, data,
+ 			       len);
+ 	if (!cmd)
+ 		err = -ENOMEM;
+@@ -5500,7 +5596,17 @@ static void mgmt_add_adv_patterns_monitor_complete(struct hci_dev *hdev,
+ {
+ 	struct mgmt_rp_add_adv_patterns_monitor rp;
+ 	struct mgmt_pending_cmd *cmd = data;
+-	struct adv_monitor *monitor = cmd->user_data;
++	struct adv_monitor *monitor;
++
++	/* This is likely the result of hdev being closed and mgmt_index_removed
++	 * is attempting to clean up any pending command so
++	 * hci_adv_monitors_clear is about to be called which will take care of
++	 * freeing the adv_monitor instances.
++	 */
++	if (status == -ECANCELED || !mgmt_pending_valid(hdev, cmd))
++		return;
++
++	monitor = cmd->user_data;
+ 
+ 	hci_dev_lock(hdev);
+ 
+@@ -5516,9 +5622,9 @@ static void mgmt_add_adv_patterns_monitor_complete(struct hci_dev *hdev,
+ 		hci_free_adv_monitor(hdev, monitor);
+ 	}
+ 
+-	mgmt_cmd_complete(cmd->sk, cmd->index, cmd->opcode,
++	mgmt_cmd_complete(cmd->sk, cmd->hdev->id, cmd->opcode,
+ 			  mgmt_status(status), &rp, sizeof(rp));
+-	mgmt_pending_remove(cmd);
++	mgmt_pending_free(cmd);
+ 
+ 	hci_dev_unlock(hdev);
+ 	bt_dev_dbg(hdev, "add monitor %d complete, status %d",
+@@ -5528,9 +5634,20 @@ static void mgmt_add_adv_patterns_monitor_complete(struct hci_dev *hdev,
+ static int mgmt_add_adv_patterns_monitor_sync(struct hci_dev *hdev, void *data)
+ {
+ 	struct mgmt_pending_cmd *cmd = data;
+-	struct adv_monitor *monitor = cmd->user_data;
++	struct adv_monitor *mon;
++
++	mutex_lock(hdev->mgmt_pending_lock);
++
++	if (!__mgmt_pending_listed(hdev, cmd)) {
++		mutex_unlock(hdev->mgmt_pending_lock);
++		return -ECANCELED;
++	}
+ 
+-	return hci_add_adv_monitor(hdev, monitor);
++	mon = cmd->user_data;
++
++	mutex_unlock(hdev->mgmt_pending_lock);
++
++	return hci_add_adv_monitor(hdev, mon);
+ }
+ 
+ static int __add_adv_patterns_monitor(struct sock *sk, struct hci_dev *hdev,
+@@ -5724,7 +5841,7 @@ static void mgmt_remove_adv_monitor_complete(struct hci_dev *hdev,
+ 		cp = cmd->param;
+ 		rp.monitor_handle = cp->monitor_handle;
+ 
+-		mgmt_cmd_complete(cmd->sk, cmd->index, cmd->opcode,
++		mgmt_cmd_complete(cmd->sk, cmd->hdev->id, cmd->opcode,
+ 				  mgmt_status(status), &rp, sizeof(rp));
+ 		mgmt_pending_free(cmd);
+ 		return;
+@@ -5741,7 +5858,7 @@ static void mgmt_remove_adv_monitor_complete(struct hci_dev *hdev,
+ 		hci_update_passive_scan(hdev);
+ 	}
+ 
+-	mgmt_cmd_complete(cmd->sk, cmd->index, cmd->opcode,
++	mgmt_cmd_complete(cmd->sk, cmd->hdev->id, cmd->opcode,
+ 			  mgmt_status(status), &rp, sizeof(rp));
+ 	mgmt_pending_free(cmd);
+ 
+@@ -5807,7 +5924,8 @@ static int remove_adv_monitor(struct sock *sk, struct hci_dev *hdev,
+ 			       status);
+ }
+ 
+-static void read_local_oob_data_complete(struct hci_dev *hdev, void *data, int err)
++static void read_local_oob_data_complete(struct hci_dev *hdev, void *data,
++					 int err)
+ {
+ 	struct mgmt_rp_read_local_oob_data mgmt_rp;
+ 	size_t rp_size = sizeof(mgmt_rp);
+@@ -5827,7 +5945,8 @@ static void read_local_oob_data_complete(struct hci_dev *hdev, void *data, int e
+ 	bt_dev_dbg(hdev, "status %d", status);
+ 
+ 	if (status) {
+-		mgmt_cmd_status(cmd->sk, hdev->id, MGMT_OP_READ_LOCAL_OOB_DATA, status);
++		mgmt_cmd_status(cmd->sk, hdev->id, MGMT_OP_READ_LOCAL_OOB_DATA,
++				status);
+ 		goto remove;
+ 	}
+ 
+@@ -6132,17 +6251,12 @@ static void start_discovery_complete(struct hci_dev *hdev, void *data, int err)
+ 
+ 	bt_dev_dbg(hdev, "err %d", err);
+ 
+-	if (err == -ECANCELED)
+-		return;
+-
+-	if (cmd != pending_find(MGMT_OP_START_DISCOVERY, hdev) &&
+-	    cmd != pending_find(MGMT_OP_START_LIMITED_DISCOVERY, hdev) &&
+-	    cmd != pending_find(MGMT_OP_START_SERVICE_DISCOVERY, hdev))
++	if (err == -ECANCELED || !mgmt_pending_valid(hdev, cmd))
+ 		return;
+ 
+-	mgmt_cmd_complete(cmd->sk, cmd->index, cmd->opcode, mgmt_status(err),
++	mgmt_cmd_complete(cmd->sk, cmd->hdev->id, cmd->opcode, mgmt_status(err),
+ 			  cmd->param, 1);
+-	mgmt_pending_remove(cmd);
++	mgmt_pending_free(cmd);
+ 
+ 	hci_discovery_set_state(hdev, err ? DISCOVERY_STOPPED:
+ 				DISCOVERY_FINDING);
+@@ -6150,6 +6264,9 @@ static void start_discovery_complete(struct hci_dev *hdev, void *data, int err)
+ 
+ static int start_discovery_sync(struct hci_dev *hdev, void *data)
+ {
++	if (!mgmt_pending_listed(hdev, data))
++		return -ECANCELED;
++
+ 	return hci_start_discovery_sync(hdev);
+ }
+ 
+@@ -6372,22 +6489,41 @@ static void stop_discovery_complete(struct hci_dev *hdev, void *data, int err)
+ {
+ 	struct mgmt_pending_cmd *cmd = data;
+ 
+-	if (err == -ECANCELED ||
+-	    cmd != pending_find(MGMT_OP_STOP_DISCOVERY, hdev))
++	if (err == -ECANCELED || !mgmt_pending_valid(hdev, cmd))
+ 		return;
+ 
+ 	bt_dev_dbg(hdev, "err %d", err);
+ 
+-	mgmt_cmd_complete(cmd->sk, cmd->index, cmd->opcode, mgmt_status(err),
+-			  cmd->param, 1);
+-	mgmt_pending_remove(cmd);
++	hci_dev_lock(hdev);
+ 
+-	if (!err)
+-		hci_discovery_set_state(hdev, DISCOVERY_STOPPED);
 +	/* Change the state before replying, so that a client acting on the
 +	 * reply sees it, and only while the discovery is still stopping, as
 +	 * Inquiry Cancel may already have stopped it and a new Start Discovery
@@ -16198,16 +16913,52 @@ index 7bfcf895a..62d4abe6a 100644
 +
 +	hci_dev_unlock(hdev);
 +
- 	mgmt_cmd_complete(cmd->sk, cmd->index, cmd->opcode, mgmt_status(err),
- 			  cmd->param, 1);
- 	mgmt_pending_remove(cmd);
--
--	if (!err)
--		hci_discovery_set_state(hdev, DISCOVERY_STOPPED);
++	mgmt_cmd_complete(cmd->sk, cmd->hdev->id, cmd->opcode, mgmt_status(err),
++			  cmd->param, 1);
++	mgmt_pending_free(cmd);
  }
  
  static int stop_discovery_sync(struct hci_dev *hdev, void *data)
-@@ -6630,12 +6659,15 @@ static void set_advertising_complete(struct hci_dev *hdev, void *data, int err)
+ {
++	if (!mgmt_pending_listed(hdev, data))
++		return -ECANCELED;
++
+ 	return hci_stop_discovery_sync(hdev);
+ }
+ 
+@@ -6597,14 +6733,18 @@ static void enable_advertising_instance(struct hci_dev *hdev, int err)
+ 
+ static void set_advertising_complete(struct hci_dev *hdev, void *data, int err)
+ {
++	struct mgmt_pending_cmd *cmd = data;
+ 	struct cmd_lookup match = { NULL, hdev };
+ 	u8 instance;
+ 	struct adv_info *adv_instance;
+ 	u8 status = mgmt_status(err);
+ 
++	if (err == -ECANCELED || !mgmt_pending_valid(hdev, data))
++		return;
++
+ 	if (status) {
+-		mgmt_pending_foreach(MGMT_OP_SET_ADVERTISING, hdev,
+-				     cmd_status_rsp, &status);
++		mgmt_cmd_status(cmd->sk, cmd->hdev->id, cmd->opcode, status);
++		mgmt_pending_free(cmd);
+ 		return;
+ 	}
+ 
+@@ -6613,8 +6753,8 @@ static void set_advertising_complete(struct hci_dev *hdev, void *data, int err)
+ 	else
+ 		hci_dev_clear_flag(hdev, HCI_ADVERTISING);
+ 
+-	mgmt_pending_foreach(MGMT_OP_SET_ADVERTISING, hdev, settings_rsp,
+-			     &match);
++	settings_rsp(cmd, &match);
++	mgmt_pending_free(cmd);
+ 
+ 	new_settings(hdev, match.sk);
+ 
+@@ -6630,12 +6770,15 @@ static void set_advertising_complete(struct hci_dev *hdev, void *data, int err)
  
  	instance = hdev->cur_adv_instance;
  	if (!instance) {
@@ -16226,7 +16977,205 @@ index 7bfcf895a..62d4abe6a 100644
  	}
  
  	err = hci_schedule_adv_instance_sync(hdev, instance, true);
-@@ -10061,16 +10093,24 @@ bool mgmt_powering_down(struct hci_dev *hdev)
+@@ -6646,10 +6789,23 @@ static void set_advertising_complete(struct hci_dev *hdev, void *data, int err)
+ static int set_adv_sync(struct hci_dev *hdev, void *data)
+ {
+ 	struct mgmt_pending_cmd *cmd = data;
+-	struct mgmt_mode *cp = cmd->param;
+-	u8 val = !!cp->val;
++	struct mgmt_mode cp;
++	u8 val;
+ 
+-	if (cp->val == 0x02)
++	mutex_lock(hdev->mgmt_pending_lock);
++
++	if (!__mgmt_pending_listed(hdev, cmd)) {
++		mutex_unlock(hdev->mgmt_pending_lock);
++		return -ECANCELED;
++	}
++
++	memcpy(&cp, cmd->param, sizeof(cp));
++
++	mutex_unlock(hdev->mgmt_pending_lock);
++
++	val = !!cp.val;
++
++	if (cp.val == 0x02)
+ 		hci_dev_set_flag(hdev, HCI_ADVERTISING_CONNECTABLE);
+ 	else
+ 		hci_dev_clear_flag(hdev, HCI_ADVERTISING_CONNECTABLE);
+@@ -6958,7 +7114,7 @@ static void set_bredr_complete(struct hci_dev *hdev, void *data, int err)
+ 		 */
+ 		hci_dev_clear_flag(hdev, HCI_BREDR_ENABLED);
+ 
+-		mgmt_cmd_status(cmd->sk, cmd->index, cmd->opcode, mgmt_err);
++		mgmt_cmd_status(cmd->sk, cmd->hdev->id, cmd->opcode, mgmt_err);
+ 	} else {
+ 		send_settings_rsp(cmd->sk, MGMT_OP_SET_BREDR, hdev);
+ 		new_settings(hdev, cmd->sk);
+@@ -7095,7 +7251,7 @@ static void set_secure_conn_complete(struct hci_dev *hdev, void *data, int err)
+ 	if (err) {
+ 		u8 mgmt_err = mgmt_status(err);
+ 
+-		mgmt_cmd_status(cmd->sk, cmd->index, cmd->opcode, mgmt_err);
++		mgmt_cmd_status(cmd->sk, cmd->hdev->id, cmd->opcode, mgmt_err);
+ 		goto done;
+ 	}
+ 
+@@ -7548,7 +7704,7 @@ static void get_conn_info_complete(struct hci_dev *hdev, void *data, int err)
+ 	if (conn)
+ 		hci_conn_put(conn);
+ 
+-	mgmt_cmd_complete(cmd->sk, cmd->index, MGMT_OP_GET_CONN_INFO, status,
++	mgmt_cmd_complete(cmd->sk, cmd->hdev->id, MGMT_OP_GET_CONN_INFO, status,
+ 			  &rp, sizeof(rp));
+ 
+ 	mgmt_pending_free(cmd);
+@@ -7717,7 +7873,7 @@ static void get_clock_info_complete(struct hci_dev *hdev, void *data, int err)
+ 	if (conn)
+ 		hci_conn_put(conn);
+ 
+-	mgmt_cmd_complete(cmd->sk, cmd->index, cmd->opcode, status, &rp,
++	mgmt_cmd_complete(cmd->sk, cmd->hdev->id, cmd->opcode, status, &rp,
+ 			  sizeof(rp));
+ 
+ 	mgmt_pending_free(cmd);
+@@ -8380,10 +8536,6 @@ static void read_local_oob_ext_data_complete(struct hci_dev *hdev, void *data,
+ 	u8 status = mgmt_status(err);
+ 	u16 eir_len;
+ 
+-	if (err == -ECANCELED ||
+-	    cmd != pending_find(MGMT_OP_READ_LOCAL_OOB_EXT_DATA, hdev))
+-		return;
+-
+ 	if (!status) {
+ 		if (!skb)
+ 			status = MGMT_STATUS_FAILED;
+@@ -8490,7 +8642,7 @@ static void read_local_oob_ext_data_complete(struct hci_dev *hdev, void *data,
+ 		kfree_skb(skb);
+ 
+ 	kfree(mgmt_rp);
+-	mgmt_pending_remove(cmd);
++	mgmt_pending_free(cmd);
+ }
+ 
+ static int read_local_ssp_oob_req(struct hci_dev *hdev, struct sock *sk,
+@@ -8499,7 +8651,7 @@ static int read_local_ssp_oob_req(struct hci_dev *hdev, struct sock *sk,
+ 	struct mgmt_pending_cmd *cmd;
+ 	int err;
+ 
+-	cmd = mgmt_pending_add(sk, MGMT_OP_READ_LOCAL_OOB_EXT_DATA, hdev,
++	cmd = mgmt_pending_new(sk, MGMT_OP_READ_LOCAL_OOB_EXT_DATA, hdev,
+ 			       cp, sizeof(*cp));
+ 	if (!cmd)
+ 		return -ENOMEM;
+@@ -8508,7 +8660,7 @@ static int read_local_ssp_oob_req(struct hci_dev *hdev, struct sock *sk,
+ 				 read_local_oob_ext_data_complete);
+ 
+ 	if (err < 0) {
+-		mgmt_pending_remove(cmd);
++		mgmt_pending_free(cmd);
+ 		return err;
+ 	}
+ 
+@@ -8930,10 +9082,10 @@ static void add_advertising_complete(struct hci_dev *hdev, void *data, int err)
+ 	rp.instance = cp->instance;
+ 
+ 	if (err)
+-		mgmt_cmd_status(cmd->sk, cmd->index, cmd->opcode,
++		mgmt_cmd_status(cmd->sk, cmd->hdev->id, cmd->opcode,
+ 				mgmt_status(err));
+ 	else
+-		mgmt_cmd_complete(cmd->sk, cmd->index, cmd->opcode,
++		mgmt_cmd_complete(cmd->sk, cmd->hdev->id, cmd->opcode,
+ 				  mgmt_status(err), &rp, sizeof(rp));
+ 
+ 	add_adv_complete(hdev, cmd->sk, cp->instance, err);
+@@ -9127,10 +9279,10 @@ static void add_ext_adv_params_complete(struct hci_dev *hdev, void *data,
+ 
+ 		hci_remove_adv_instance(hdev, cp->instance);
+ 
+-		mgmt_cmd_status(cmd->sk, cmd->index, cmd->opcode,
++		mgmt_cmd_status(cmd->sk, cmd->hdev->id, cmd->opcode,
+ 				mgmt_status(err));
+ 	} else {
+-		mgmt_cmd_complete(cmd->sk, cmd->index, cmd->opcode,
++		mgmt_cmd_complete(cmd->sk, cmd->hdev->id, cmd->opcode,
+ 				  mgmt_status(err), &rp, sizeof(rp));
+ 	}
+ 
+@@ -9291,10 +9443,10 @@ static void add_ext_adv_data_complete(struct hci_dev *hdev, void *data, int err)
+ 	rp.instance = cp->instance;
+ 
+ 	if (err)
+-		mgmt_cmd_status(cmd->sk, cmd->index, cmd->opcode,
++		mgmt_cmd_status(cmd->sk, cmd->hdev->id, cmd->opcode,
+ 				mgmt_status(err));
+ 	else
+-		mgmt_cmd_complete(cmd->sk, cmd->index, cmd->opcode,
++		mgmt_cmd_complete(cmd->sk, cmd->hdev->id, cmd->opcode,
+ 				  mgmt_status(err), &rp, sizeof(rp));
+ 
+ 	mgmt_pending_free(cmd);
+@@ -9460,10 +9612,10 @@ static void remove_advertising_complete(struct hci_dev *hdev, void *data,
+ 	rp.instance = cp->instance;
+ 
+ 	if (err)
+-		mgmt_cmd_status(cmd->sk, cmd->index, cmd->opcode,
++		mgmt_cmd_status(cmd->sk, cmd->hdev->id, cmd->opcode,
+ 				mgmt_status(err));
+ 	else
+-		mgmt_cmd_complete(cmd->sk, cmd->index, cmd->opcode,
++		mgmt_cmd_complete(cmd->sk, cmd->hdev->id, cmd->opcode,
+ 				  MGMT_STATUS_SUCCESS, &rp, sizeof(rp));
+ 
+ 	mgmt_pending_free(cmd);
+@@ -9734,7 +9886,7 @@ void mgmt_index_removed(struct hci_dev *hdev)
+ 	if (test_bit(HCI_QUIRK_RAW_DEVICE, &hdev->quirks))
+ 		return;
+ 
+-	mgmt_pending_foreach(0, hdev, cmd_complete_rsp, &match);
++	mgmt_pending_foreach(0, hdev, true, cmd_complete_rsp, &match);
+ 
+ 	if (hci_dev_test_flag(hdev, HCI_UNCONFIGURED)) {
+ 		mgmt_index_event(MGMT_EV_UNCONF_INDEX_REMOVED, hdev, NULL, 0,
+@@ -9774,7 +9926,8 @@ void mgmt_power_on(struct hci_dev *hdev, int err)
+ 		hci_update_passive_scan(hdev);
+ 	}
+ 
+-	mgmt_pending_foreach(MGMT_OP_SET_POWERED, hdev, settings_rsp, &match);
++	mgmt_pending_foreach(MGMT_OP_SET_POWERED, hdev, true, settings_rsp,
++			     &match);
+ 
+ 	new_settings(hdev, match.sk);
+ 
+@@ -9799,7 +9952,8 @@ void __mgmt_power_off(struct hci_dev *hdev)
+ 	struct cmd_lookup match = { NULL, hdev };
+ 	u8 zero_cod[] = { 0, 0, 0 };
+ 
+-	mgmt_pending_foreach(MGMT_OP_SET_POWERED, hdev, settings_rsp, &match);
++	mgmt_pending_foreach(MGMT_OP_SET_POWERED, hdev, true, settings_rsp,
++			     &match);
+ 
+ 	/* If the power off is because of hdev unregistration let
+ 	 * use the appropriate INVALID_INDEX status. Otherwise use
+@@ -9813,7 +9967,7 @@ void __mgmt_power_off(struct hci_dev *hdev)
+ 	else
+ 		match.mgmt_status = MGMT_STATUS_NOT_POWERED;
+ 
+-	mgmt_pending_foreach(0, hdev, cmd_complete_rsp, &match);
++	mgmt_pending_foreach(0, hdev, true, cmd_complete_rsp, &match);
+ 
+ 	if (memcmp(hdev->dev_class, zero_cod, sizeof(zero_cod)) != 0) {
+ 		mgmt_limited_event(MGMT_EV_CLASS_OF_DEV_CHANGED, hdev,
+@@ -10054,23 +10208,30 @@ static void unpair_device_rsp(struct mgmt_pending_cmd *cmd, void *data)
+ 	device_unpaired(hdev, &cp->addr.bdaddr, cp->addr.type, cmd->sk);
+ 
+ 	cmd->cmd_complete(cmd, 0);
+-	mgmt_pending_remove(cmd);
+ }
+ 
+ bool mgmt_powering_down(struct hci_dev *hdev)
  {
  	struct mgmt_pending_cmd *cmd;
  	struct mgmt_mode *cp;
@@ -16235,7 +17184,7 @@ index 7bfcf895a..62d4abe6a 100644
 -	cmd = pending_find(MGMT_OP_SET_POWERED, hdev);
 -	if (!cmd)
 -		return false;
-+	mutex_lock(&hdev->mgmt_pending_lock);
++	mutex_lock(hdev->mgmt_pending_lock);
  
 -	cp = cmd->param;
 -	if (!cp->val)
@@ -16252,12 +17201,59 @@ index 7bfcf895a..62d4abe6a 100644
 +		break;
 +	}
 +
-+	mutex_unlock(&hdev->mgmt_pending_lock);
++	mutex_unlock(hdev->mgmt_pending_lock);
 +
 +	return powering_down;
  }
  
  void mgmt_device_disconnected(struct hci_dev *hdev, bdaddr_t *bdaddr,
+@@ -10107,8 +10268,8 @@ void mgmt_disconnect_failed(struct hci_dev *hdev, bdaddr_t *bdaddr,
+ 	struct mgmt_cp_disconnect *cp;
+ 	struct mgmt_pending_cmd *cmd;
+ 
+-	mgmt_pending_foreach(MGMT_OP_UNPAIR_DEVICE, hdev, unpair_device_rsp,
+-			     hdev);
++	mgmt_pending_foreach(MGMT_OP_UNPAIR_DEVICE, hdev, true,
++			     unpair_device_rsp, hdev);
+ 
+ 	cmd = pending_find(MGMT_OP_DISCONNECT, hdev);
+ 	if (!cmd)
+@@ -10301,7 +10462,7 @@ void mgmt_auth_enable_complete(struct hci_dev *hdev, u8 status)
+ 
+ 	if (status) {
+ 		u8 mgmt_err = mgmt_status(status);
+-		mgmt_pending_foreach(MGMT_OP_SET_LINK_SECURITY, hdev,
++		mgmt_pending_foreach(MGMT_OP_SET_LINK_SECURITY, hdev, true,
+ 				     cmd_status_rsp, &mgmt_err);
+ 		return;
+ 	}
+@@ -10311,8 +10472,8 @@ void mgmt_auth_enable_complete(struct hci_dev *hdev, u8 status)
+ 	else
+ 		changed = hci_dev_test_and_clear_flag(hdev, HCI_LINK_SECURITY);
+ 
+-	mgmt_pending_foreach(MGMT_OP_SET_LINK_SECURITY, hdev, settings_rsp,
+-			     &match);
++	mgmt_pending_foreach(MGMT_OP_SET_LINK_SECURITY, hdev, true,
++			     settings_rsp, &match);
+ 
+ 	if (changed)
+ 		new_settings(hdev, match.sk);
+@@ -10336,9 +10497,12 @@ void mgmt_set_class_of_dev_complete(struct hci_dev *hdev, u8 *dev_class,
+ {
+ 	struct cmd_lookup match = { NULL, hdev, mgmt_status(status) };
+ 
+-	mgmt_pending_foreach(MGMT_OP_SET_DEV_CLASS, hdev, sk_lookup, &match);
+-	mgmt_pending_foreach(MGMT_OP_ADD_UUID, hdev, sk_lookup, &match);
+-	mgmt_pending_foreach(MGMT_OP_REMOVE_UUID, hdev, sk_lookup, &match);
++	mgmt_pending_foreach(MGMT_OP_SET_DEV_CLASS, hdev, false, sk_lookup,
++			     &match);
++	mgmt_pending_foreach(MGMT_OP_ADD_UUID, hdev, false, sk_lookup,
++			     &match);
++	mgmt_pending_foreach(MGMT_OP_REMOVE_UUID, hdev, false, sk_lookup,
++			     &match);
+ 
+ 	if (!status) {
+ 		mgmt_limited_event(MGMT_EV_CLASS_OF_DEV_CHANGED, hdev, dev_class,
 diff --git a/net/bluetooth/mgmt_config.c b/net/bluetooth/mgmt_config.c
 index 5146a1266..f501db47c 100644
 --- a/net/bluetooth/mgmt_config.c
@@ -16284,6 +17280,177 @@ index 5146a1266..f501db47c 100644
  			break;
  		case 0x0008:
  			hdev->sniff_min_interval = TLV_GET_LE16(buffer);
+diff --git a/net/bluetooth/mgmt_util.c b/net/bluetooth/mgmt_util.c
+index d2979bc94..cd8126b14 100644
+--- a/net/bluetooth/mgmt_util.c
++++ b/net/bluetooth/mgmt_util.c
+@@ -217,29 +217,50 @@ int mgmt_cmd_complete(struct sock *sk, u16 index, u16 cmd, u8 status,
+ struct mgmt_pending_cmd *mgmt_pending_find(unsigned short channel, u16 opcode,
+ 					   struct hci_dev *hdev)
+ {
+-	struct mgmt_pending_cmd *cmd;
++	struct mgmt_pending_cmd *cmd, *tmp;
+ 
+-	list_for_each_entry(cmd, &hdev->mgmt_pending, list) {
++	mutex_lock(hdev->mgmt_pending_lock);
++
++	list_for_each_entry_safe(cmd, tmp, &hdev->mgmt_pending, list) {
+ 		if (hci_sock_get_channel(cmd->sk) != channel)
+ 			continue;
+-		if (cmd->opcode == opcode)
++
++		if (cmd->opcode == opcode) {
++			mutex_unlock(hdev->mgmt_pending_lock);
+ 			return cmd;
++		}
+ 	}
+ 
++	mutex_unlock(hdev->mgmt_pending_lock);
++
+ 	return NULL;
+ }
+ 
+-void mgmt_pending_foreach(u16 opcode, struct hci_dev *hdev,
++void mgmt_pending_foreach(u16 opcode, struct hci_dev *hdev, bool remove,
+ 			  void (*cb)(struct mgmt_pending_cmd *cmd, void *data),
+ 			  void *data)
+ {
+ 	struct mgmt_pending_cmd *cmd, *tmp;
++	LIST_HEAD(done);
+ 
++	/* hdev->lock nests outside mgmt_pending_lock. Detach before
++	 * callbacks which may acquire cmd_sync_work_lock or other locks.
++	 */
++	mutex_lock(hdev->mgmt_pending_lock);
+ 	list_for_each_entry_safe(cmd, tmp, &hdev->mgmt_pending, list) {
+-		if (opcode > 0 && cmd->opcode != opcode)
++		if (opcode && cmd->opcode != opcode)
+ 			continue;
++		if (remove)
++			list_move_tail(&cmd->list, &done);
++		else
++			cb(cmd, data); /* sk_lookup only: takes a socket ref */
++	}
++	mutex_unlock(hdev->mgmt_pending_lock);
+ 
++	list_for_each_entry_safe(cmd, tmp, &done, list) {
++		list_del(&cmd->list);
+ 		cb(cmd, data);
++		mgmt_pending_free(cmd);
+ 	}
+ }
+ 
+@@ -254,7 +275,7 @@ struct mgmt_pending_cmd *mgmt_pending_new(struct sock *sk, u16 opcode,
+ 		return NULL;
+ 
+ 	cmd->opcode = opcode;
+-	cmd->index = hdev->id;
++	cmd->hdev = hdev;
+ 
+ 	cmd->param = kmemdup(data, len, GFP_KERNEL);
+ 	if (!cmd->param) {
+@@ -280,7 +301,9 @@ struct mgmt_pending_cmd *mgmt_pending_add(struct sock *sk, u16 opcode,
+ 	if (!cmd)
+ 		return NULL;
+ 
++	mutex_lock(hdev->mgmt_pending_lock);
+ 	list_add_tail(&cmd->list, &hdev->mgmt_pending);
++	mutex_unlock(hdev->mgmt_pending_lock);
+ 
+ 	return cmd;
+ }
+@@ -294,10 +317,59 @@ void mgmt_pending_free(struct mgmt_pending_cmd *cmd)
+ 
+ void mgmt_pending_remove(struct mgmt_pending_cmd *cmd)
+ {
++	mutex_lock(cmd->hdev->mgmt_pending_lock);
+ 	list_del(&cmd->list);
++	mutex_unlock(cmd->hdev->mgmt_pending_lock);
++
+ 	mgmt_pending_free(cmd);
+ }
+ 
++bool __mgmt_pending_listed(struct hci_dev *hdev, struct mgmt_pending_cmd *cmd)
++{
++	struct mgmt_pending_cmd *tmp;
++
++	lockdep_assert_held(hdev->mgmt_pending_lock);
++
++	if (!cmd)
++		return false;
++
++	list_for_each_entry(tmp, &hdev->mgmt_pending, list) {
++		if (cmd == tmp)
++			return true;
++	}
++
++	return false;
++}
++
++bool mgmt_pending_listed(struct hci_dev *hdev, struct mgmt_pending_cmd *cmd)
++{
++	bool listed;
++
++	mutex_lock(hdev->mgmt_pending_lock);
++	listed = __mgmt_pending_listed(hdev, cmd);
++	mutex_unlock(hdev->mgmt_pending_lock);
++
++	return listed;
++}
++
++bool mgmt_pending_valid(struct hci_dev *hdev, struct mgmt_pending_cmd *cmd)
++{
++	bool listed;
++
++	if (!cmd)
++		return false;
++
++	mutex_lock(hdev->mgmt_pending_lock);
++
++	listed = __mgmt_pending_listed(hdev, cmd);
++	if (listed)
++		list_del(&cmd->list);
++
++	mutex_unlock(hdev->mgmt_pending_lock);
++
++	return listed;
++}
++
+ void mgmt_mesh_foreach(struct hci_dev *hdev,
+ 		       void (*cb)(struct mgmt_mesh_tx *mesh_tx, void *data),
+ 		       void *data, struct sock *sk)
+diff --git a/net/bluetooth/mgmt_util.h b/net/bluetooth/mgmt_util.h
+index f2ba994ab..bcba8c9d8 100644
+--- a/net/bluetooth/mgmt_util.h
++++ b/net/bluetooth/mgmt_util.h
+@@ -33,7 +33,7 @@ struct mgmt_mesh_tx {
+ struct mgmt_pending_cmd {
+ 	struct list_head list;
+ 	u16 opcode;
+-	int index;
++	struct hci_dev *hdev;
+ 	void *param;
+ 	size_t param_len;
+ 	struct sock *sk;
+@@ -54,7 +54,7 @@ int mgmt_cmd_complete(struct sock *sk, u16 index, u16 cmd, u8 status,
+ 
+ struct mgmt_pending_cmd *mgmt_pending_find(unsigned short channel, u16 opcode,
+ 					   struct hci_dev *hdev);
+-void mgmt_pending_foreach(u16 opcode, struct hci_dev *hdev,
++void mgmt_pending_foreach(u16 opcode, struct hci_dev *hdev, bool remove,
+ 			  void (*cb)(struct mgmt_pending_cmd *cmd, void *data),
+ 			  void *data);
+ struct mgmt_pending_cmd *mgmt_pending_add(struct sock *sk, u16 opcode,
+@@ -65,6 +65,9 @@ struct mgmt_pending_cmd *mgmt_pending_new(struct sock *sk, u16 opcode,
+ 					  void *data, u16 len);
+ void mgmt_pending_free(struct mgmt_pending_cmd *cmd);
+ void mgmt_pending_remove(struct mgmt_pending_cmd *cmd);
++bool __mgmt_pending_listed(struct hci_dev *hdev, struct mgmt_pending_cmd *cmd);
++bool mgmt_pending_listed(struct hci_dev *hdev, struct mgmt_pending_cmd *cmd);
++bool mgmt_pending_valid(struct hci_dev *hdev, struct mgmt_pending_cmd *cmd);
+ void mgmt_mesh_foreach(struct hci_dev *hdev,
+ 		       void (*cb)(struct mgmt_mesh_tx *mesh_tx, void *data),
+ 		       void *data, struct sock *sk);
 diff --git a/net/bluetooth/rfcomm/core.c b/net/bluetooth/rfcomm/core.c
 index 199e70d37..9e3d9ed4b 100644
 --- a/net/bluetooth/rfcomm/core.c
