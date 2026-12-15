@@ -56,20 +56,23 @@ def build():
     base = ["make", "-C", str(root / "src"), f"O={out}", "ARCH=arm64", "LLVM=1",
             "LLVM_IAS=1", "LOCALVERSION=", "CC=ccache clang", "LD=ld.lld",
             "-j" + str(min(6, len(os.sched_getaffinity(0))))]
+    nova = os.environ["VARIANT"] == "nova"
+    if nova:
+        base.extend(["RELEASE_COMMITS=4008", "KSU_RELEASE_VER=3.0.0", "KSU_BUILD_REF=main"])
     subprocess.run(base + ["olddefconfig"], check=True)
     actual = set((out / ".config").read_text().splitlines())
     required = {"CONFIG_LTO_CLANG_THIN=y", "CONFIG_LTO_CLANG=y", "CONFIG_CFI_CLANG=y",
                 "CONFIG_MI_DCVS_ARBI=y", "CONFIG_QCOM_MEMLAT=m",
                 "CONFIG_QCOM_DCVS=m", "CONFIG_QCOM_PMU_LIB=m",
                 "CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE=m", "CONFIG_SCHED_WALT=m",
-                "# CONFIG_LTO_NONE is not set", "# CONFIG_KSU is not set",
+                "# CONFIG_LTO_NONE is not set", "CONFIG_KSU=y" if nova else "# CONFIG_KSU is not set",
                 "CONFIG_LRU_GEN=y", "CONFIG_LRU_GEN_ENABLED=y", "CONFIG_ARM64_HW_AFDBM=y",
                 "CONFIG_MODULE_SIG=y", "CONFIG_MODULE_SIG_ALL=y", "CONFIG_MODULE_SIG_SHA256=y",
                 'CONFIG_MODULE_SIG_HASH="sha256"', 'CONFIG_MODULE_SIG_KEY="certs/signing_key.pem"'}
     if required - actual:
         raise ValueError(sorted(required - actual))
     for line in actual:
-        if line.startswith(("CONFIG_KSU", "CONFIG_KERNELSU", "CONFIG_KPM",
+        if (not nova and line.startswith(("CONFIG_KSU", "CONFIG_KERNELSU"))) or line.startswith(("CONFIG_KPM",
                             "CONFIG_ARCH_HAS_NONLEAF_PMD_YOUNG=")) or (
                 line.startswith("CONFIG_") and "SUSFS" in line):
             raise ValueError(f"Unexpected root or MGLRU setting: {line}")

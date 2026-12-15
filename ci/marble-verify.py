@@ -18,12 +18,16 @@ expected = json.loads((repo / "config/upstream-lock.json").read_text())["kernel_
 image = out / "arch/arm64/boot/Image"
 if release != expected or f"Linux version {release} ".encode() not in image.read_bytes():
     raise ValueError(f"Image banner / kernel.release mismatch: {release}, expected {expected}")
-if b"v3.0.0-1439545f@main" in image.read_bytes():
-    raise ValueError("Unexpected Nova version in rootless Image")
-with (out / "System.map").open() as symbols:
-    for line in symbols:
-        if (fields := line.split()) and fields[-1].startswith(("ksu_", "kernelsu_", "susfs_")):
-            raise ValueError(f"Unexpected root symbol: {fields[-1]}")
+if os.environ["VARIANT"] == "nova":
+    if b"v3.0.0-1439545f@main" not in image.read_bytes():
+        raise ValueError("Nova version missing")
+else:
+    if b"v3.0.0-1439545f@main" in image.read_bytes():
+        raise ValueError("Unexpected Nova version in rootless Image")
+    with (out / "System.map").open() as symbols:
+        for line in symbols:
+            if (fields := line.split()) and fields[-1].startswith(("ksu_", "kernelsu_", "susfs_")):
+                raise ValueError(f"Unexpected root symbol: {fields[-1]}")
 for f in (image, out / ".config", out / "Module.symvers", out / "System.map"):
     if not f.stat().st_size:
         raise ValueError(f"Empty {f}")
@@ -74,6 +78,21 @@ for mod, rel in modules:
     details.append(f"{mod.name}\t{digest}\t{value}\tverified")
 (dest / "verified-modules.tsv").write_text("\n".join(details) + "\n")
 (dest / "modules.sha256").write_text("\n".join(rows) + "\n")
+early = [r["path"] for r in layout["vendor_boot"]
+         if r["path"].endswith(".ko") and r.get("payload_sha256")]
+by_name = {mod.name: dest / rel for mod, rel in modules}
+if len(set(early)) != 86 or len(early) != 86:
+    raise ValueError("Invalid early module manifest")
+for path in early:
+    target = root / "early" / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    os.link(by_name[target.name], target)
+wifi = by_name["qca_cld3_qca6490.ko"]
+print("Signed Wi-Fi bytes:", wifi.stat().st_size)
+if not 10_000_000 < wifi.stat().st_size < 20_000_000:
+    raise ValueError("Check Wi-Fi debug stripping")
+subprocess.run(["tar", "-I", "zstd -T2 -3", "-cf", dest / "early.tar.zst", "early"], cwd=root, check=True)
+subprocess.run(["python3", repo / "ci/dtbo.py", dest / "dtbo.img"], check=True)
 summary = f"{len(rows)} CMS signatures verified against Image, 441/441 expected names, vermagic: {magic}"
 print(summary)
 with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:

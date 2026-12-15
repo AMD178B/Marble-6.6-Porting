@@ -1,9 +1,9 @@
-name: Marble 6.6 Rootless ThinLTO
+name: Marble 6.6 165 ThinLTO
 
 on:
   workflow_dispatch:
   push:
-    branches: [feat/rootless-b3-upstream]
+    branches: [marble66-165]
 
 permissions:
   contents: read
@@ -14,9 +14,14 @@ concurrency:
 
 jobs:
   kernel:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [rootless, nova]
     runs-on: ubuntu-24.04
     timeout-minutes: 345
     env:
+      VARIANT: ${{ matrix.variant }}
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_COMPILERCHECK: content
       CCACHE_MAXSIZE: 2G
@@ -67,7 +72,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: marble66-${{ runner.os }}-${{ hashFiles('config/upstream-lock.json', 'config/kernels/*') }}-${{ github.sha }}
+          key: marble66-${{ matrix.variant }}-${{ runner.os }}-${{ hashFiles('config/upstream-lock.json', 'config/kernels/*') }}-${{ github.sha }}
           restore-keys: |
             marble66-${{ runner.os }}-${{ hashFiles('config/upstream-lock.json', 'config/kernels/*') }}-
             marble66-${{ runner.os }}-
@@ -88,12 +93,14 @@ jobs:
       - name: Upload Image, module archive and build metadata
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: marble66-rootless-mihw-${{ github.sha }}
+          name: marble66-165-${{ matrix.variant }}-${{ github.sha }}
           if-no-files-found: error
           include-hidden-files: true
           retention-days: 14
           compression-level: 0
           path: |
+            ${{ runner.temp }}/marble/artifacts/dtbo.img
+            ${{ runner.temp }}/marble/artifacts/early.tar.zst
             ${{ runner.temp }}/marble/artifacts/Image
             ${{ runner.temp }}/marble/artifacts/.config
             ${{ runner.temp }}/marble/artifacts/System.map

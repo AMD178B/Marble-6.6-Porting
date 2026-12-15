@@ -1,5 +1,4 @@
-# Apply to rootless.config. Check the effective configuration after olddefconfig.
-# CONFIG_KSU is not set
+# KSU selection comes from the variant config.
 # CONFIG_KSU_SUSFS is not set
 # CONFIG_KPM is not set
 # Native MGLRU defaults on Marble: core + hardware AF walk, no nonleaf PMD.
