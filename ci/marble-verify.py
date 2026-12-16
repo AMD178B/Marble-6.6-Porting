@@ -18,6 +18,13 @@ expected = json.loads((repo / "config/upstream-lock.json").read_text())["kernel_
 image = out / "arch/arm64/boot/Image"
 if release != expected or f"Linux version {release} ".encode() not in image.read_bytes():
     raise ValueError(f"Image banner / kernel.release mismatch: {release}, expected {expected}")
+if "CONFIG_FINGERPRINT_XIAOMI_FP=y" not in (out / ".config").read_text().splitlines():
+    raise ValueError("ColorOS fingerdown driver missing from configuration")
+if not any(m.removeprefix("kernel/") == "drivers/input/fingerprint/xiaomi_fingerprint.ko"
+           for m in (out / "modules.builtin").read_text().splitlines()):
+    raise ValueError("ColorOS fingerdown driver not built into Image")
+if b"xiaomi-fingerprint\0" not in image.read_bytes() or b"fingerdown\0" not in image.read_bytes():
+    raise ValueError("Fingerprint OF match or attribute name missing from Image")
 if os.environ["VARIANT"] == "nova":
     if b"v3.0.0-5a3ec414@builtin-new" not in image.read_bytes():
         raise ValueError("Nova version missing")

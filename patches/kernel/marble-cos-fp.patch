@@ -1,0 +1,22 @@
+diff --git a/drivers/input/fingerprint/Kconfig b/drivers/input/fingerprint/Kconfig
+--- a/drivers/input/fingerprint/Kconfig
++++ b/drivers/input/fingerprint/Kconfig
+@@ -14,3 +14,11 @@
+ source "drivers/input/fingerprint/goodix_tee/Kconfig"
+
++config FINGERPRINT_XIAOMI_FP
++	bool "Marble Xiaomi fingerdown compatibility for ColorOS"
++	depends on OF
++	help
++	  Provide the stock xiaomi-fingerprint platform event attribute
++	  before Android early-boot sets its ownership. This does not
++	  drive the sensor or implement fingerprint authentication.
++
+ endif
+diff --git a/drivers/input/fingerprint/Makefile b/drivers/input/fingerprint/Makefile
+--- a/drivers/input/fingerprint/Makefile
++++ b/drivers/input/fingerprint/Makefile
+@@ -6,2 +6,3 @@
+ obj-$(CONFIG_FINGERPRINT_FPC_1540)       += fpc_1540/
+ obj-$(CONFIG_FINGERPRINT_GOODIX_TEE)         += goodix_tee/
++obj-$(CONFIG_FINGERPRINT_XIAOMI_FP)         += xiaomi_fingerprint.o

@@ -36,6 +36,8 @@ sha256sum --quiet -c "$repo/config/mihw-sources.sha256"
 git -C modules apply "$repo/patches/drivers/0001-0002-group-e.mbox"
 git -C modules apply "$repo/patches/thinlto/drivers.patch"
 sha256sum --quiet -c "$repo/config/thinlto-sources.sha256"
+git -C src apply "$repo/patches/kernel/marble-cos-fp.patch"
+cp "$repo/drivers/input/fingerprint/xiaomi_fingerprint.c" src/drivers/input/fingerprint/
 case "$VARIANT" in
 nova)
     # The Nova variant builds the builtin-new branch. It is a single-unit
@@ -66,6 +68,7 @@ fragments=("$repo/config/kernels/$VARIANT.config" "$repo/config/kernels/marble66
 if [ "$VARIANT" = nova ]; then
     fragments+=("$repo/config/kernels/nova-full.fragment")
 fi
+fragments+=("$repo/config/kernels/marble-cos.fragment")
 bash src/scripts/kconfig/merge_config.sh -m -O out "${fragments[@]}"
 
 url=$(lock clang url)

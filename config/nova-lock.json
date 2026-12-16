@@ -1,6 +1,6 @@
 {
   "note": "Nova-only build inputs. The historical Nova entry in upstream-lock.json is kept unchanged for archived r31-era records; the Nova variant now builds from this lock.",
-  "kernel_release": "6.6.165-4k-marble-r1",
+  "kernel_release": "6.6.165-4k-marble-cos",
   "nova": {
     "url": "https://github.com/SukiSU-Nova/SukiSU-Nova.git",
     "branch": "builtin-new",

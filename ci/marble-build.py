@@ -70,6 +70,8 @@ def build(stage):
     actual = set((out / ".config").read_text().splitlines())
     required = {"CONFIG_LTO_CLANG_THIN=y", "CONFIG_LTO_CLANG=y", "CONFIG_CFI_CLANG=y",
                 "CONFIG_MI_DCVS_ARBI=y", "CONFIG_QCOM_MEMLAT=m",
+                "CONFIG_FINGERPRINT_XIAOMI_FP=y", "CONFIG_FINGERPRINT_GOODIX_TEE=m",
+                "CONFIG_FINGERPRINT_FPC_1540=m", 'CONFIG_LOCALVERSION="-4k-marble-cos"',
                 "CONFIG_QCOM_DCVS=m", "CONFIG_QCOM_PMU_LIB=m",
                 "CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE=m", "CONFIG_SCHED_WALT=m",
                 "# CONFIG_LTO_NONE is not set", "CONFIG_KSU=y" if nova else "# CONFIG_KSU is not set",
