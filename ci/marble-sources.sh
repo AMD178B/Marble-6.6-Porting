@@ -65,6 +65,8 @@ esac
 git -C src apply "$repo/patches/kernel/marble-millet.patch"
 cp "$repo/drivers/android/"{marble_millet.c,millet_wire.h} src/drivers/android/
 git -C src apply "$repo/patches/kernel/icc-debugfs.patch"
+git -C src apply "$repo/patches/kernel/marble-minet.patch"
+cp "$repo/net/"{marble_flow.h,marble_minet.c,marble_miwill.c} src/net/
 cp "$repo/config/kernels/abi_symbollist.raw" src/
 mkdir out
 fragments=("$repo/config/kernels/$VARIANT.config" "$repo/config/kernels/marble66-thin.fragment")

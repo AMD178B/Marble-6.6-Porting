@@ -82,6 +82,8 @@ def build(stage):
                 'CONFIG_MODULE_SIG_HASH="sha256"', 'CONFIG_MODULE_SIG_KEY="certs/signing_key.pem"'}
     required.update({"CONFIG_FINGERPRINT_XIAOMI_FP=y", "# CONFIG_MI_WIRELESS is not set"})
     required.add("CONFIG_MARBLE_MILLET=y")
+    required.update({"CONFIG_NETFILTER=y", "CONFIG_IPV6=y", "CONFIG_NETDEVICES=y",
+                     "CONFIG_NF_SOCKET_IPV4=y", "CONFIG_NF_SOCKET_IPV6=y"})
     if required - actual:
         raise ValueError(sorted(required - actual))
     if nova:
