@@ -1,0 +1,58 @@
+--- a/drivers/android/Kconfig
++++ b/drivers/android/Kconfig
+@@ -139 +139,9 @@
+ endmenu
++
++config MARBLE_MILLET
++	bool "Marble Millet freeze event provider"
++	depends on ANDROID_BINDER_IPC=y && ANDROID_VENDOR_HOOKS && CGROUP_FREEZER
++	depends on IPV6=y && INET && NETFILTER && PROC_FS && 64BIT
++	help
++	  Enable the LP64 Millet endpoint for Android in init_net on protocol 31.
++	  Requires the paired OS4 ro.millet.netlink setting.
+--- a/drivers/android/Makefile
++++ b/drivers/android/Makefile
+@@ -9,3 +9,5 @@
+ obj-$(CONFIG_ANDROID_DEBUG_KINFO)	+= debug_kinfo.o
+ obj-$(CONFIG_ANDROID_WRAPFD)		+= wrapfd.o
+ obj-$(CONFIG_ANDROID_WRAPFD_KUNIT_TEST)	+= tests/
++
++obj-$(CONFIG_MARBLE_MILLET) += marble_millet.o
+--- a/kernel/cgroup/legacy_freezer.c
++++ b/kernel/cgroup/legacy_freezer.c
+@@ -22,6 +22,7 @@
+ #include <linux/freezer.h>
+ #include <linux/seq_file.h>
+ #include <linux/mutex.h>
++#include "cgroup-internal.h"
+ #include <linux/cpu.h>
+
+ /*
+@@ -470,6 +471,27 @@
+ };
+
++
++#ifdef CONFIG_MARBLE_MILLET
++/* Apply the OEM task migration check only to the legacy hierarchy. */
++static int marble_freezer_attach(struct cgroup_taskset *tset)
++{
++	struct cgroup_subsys_state *css;
++	struct task_struct *task;
++
++	cgroup_taskset_for_each(task, css, tset) {
++		if (!cgroup_on_dfl(css->cgroup) && task != current &&
++		    !uid_eq(current_euid(), KUIDT_INIT(1000)) &&
++		    !capable(CAP_SYS_ADMIN))
++			return -EPERM;
++	}
++	return 0;
++}
++#endif
++
+ struct cgroup_subsys freezer_cgrp_subsys = {
++#ifdef CONFIG_MARBLE_MILLET
++	.can_attach	= marble_freezer_attach,
++#endif
+ 	.css_alloc	= freezer_css_alloc,
+ 	.css_online	= freezer_css_online,
+ 	.css_offline	= freezer_css_offline,

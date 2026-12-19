@@ -23,5 +23,6 @@ CONFIG_MODULE_SIG_KEY="certs/signing_key.pem"
 CONFIG_LTO_CLANG_THIN=y
 CONFIG_SCHED_WALT=m
 CONFIG_MI_DCVS_ARBI=y
+CONFIG_MARBLE_MILLET=y
 # Requested only. The pinned tree lacks this Kconfig symbol and Haven APIs.
 CONFIG_QCOM_HYP_CORE_CTL=y

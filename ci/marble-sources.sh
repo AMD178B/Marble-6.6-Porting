@@ -62,6 +62,8 @@ nova)
 rootless) ;;
 *) exit 2 ;;
 esac
+git -C src apply "$repo/patches/kernel/marble-millet.patch"
+cp "$repo/drivers/android/"{marble_millet.c,millet_wire.h} src/drivers/android/
 cp "$repo/config/kernels/abi_symbollist.raw" src/
 mkdir out
 fragments=("$repo/config/kernels/$VARIANT.config" "$repo/config/kernels/marble66-thin.fragment")
