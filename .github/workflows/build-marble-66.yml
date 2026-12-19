@@ -3,7 +3,7 @@ name: Marble 6.6 165 ThinLTO
 on:
   workflow_dispatch:
   push:
-    branches: [marble66-165]
+    branches: [marble66-165, marble66-millet-minet]
 
 permissions:
   contents: read
