@@ -1,5 +1,16 @@
 # 修复过程
 
+## 6.6.165
+
+| 范围 | 修改与核对位置 |
+| --- | --- |
+| 内核与驱动 | [Linux 6.6.165 增量](../patches/kernel/stable-6.6.165.patch)和 [ThinLTO 配套](../patches/thinlto/)包含蓝牙管理队列锁、显示、触控等适配。 |
+| 充电与指纹 | [关闭不支持的无线充电路径并恢复指纹事件](https://github.com/AMD178B/Marble-6.6-Porting/commit/747f77d6d26dbbe05d1ff7a5ab46411fe55abefb)，保留有线充电。 |
+| 内存与带宽 | [共享配置](../config/kernels/marble66-thin.fragment)启用 MGLRU、ZRAM 回写与多级重压缩。[MI_DCVS_ARBI](../drivers/mihw/) 通过每核快照读取 memlat 数据。 |
+| 冻结事件 | [Millet](../drivers/android/marble_millet.c) 上报 Binder、信号及网络事件。协议与 [ROM 属性](BUILD.zh.md#rom-配套)需配套。 |
+| 网络服务 | [Minet](../net/marble_minet.c) 与 [MiWiLL](../net/marble_miwill.c) 提供原版 minetd 初始化所需的两组接口。 |
+| Interconnect | [关闭可写 debugfs 测试客户端](../patches/kernel/icc-debugfs.patch)，保留实际带宽请求路径。 |
+
 ## 最初迁移和 r31 继承的修复
 
 | 阶段 | 修复方法 | 核对依据 |

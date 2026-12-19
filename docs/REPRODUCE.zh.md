@@ -1,5 +1,7 @@
 # 离线复现 r31‑E 的修复
 
+> **历史记录**　构建当前版本请看 [Marble 6.6.165 构建指南](BUILD.zh.md)。复查 r31‑E 时，请使用 [6.6.144 完整快照](https://github.com/AMD178B/Marble-6.6-Porting/tree/a2ba55566123c334ef423b2eafcc8ab38b9bbe7c) 中配套的文档、补丁和配置。下文保留了不同阶段的手工步骤，直接复制基础配置会漏掉当前版本的配置片段。
+
 ## 1. 固定源码和编译环境
 
 在 WSL ext4 建立两份互相独立的工作树和输出目录。按 [锁定清单](../config/upstream-lock.json)取得内核、外置驱动、设备树和 Nova 的精确 Git 提交，选 Android Clang r510928（Clang 18）。确认 `git rev-parse HEAD` 与清单一致，生成两份 `Module.symvers`。若某个上游镜像不可用，请从能验证同一 Git 对象的来源取得源码。
