@@ -101,7 +101,7 @@ jobs:
           export CCACHE_BASEDIR="$RUNNER_TEMP/marble"
           ccache -z
           python3 -u ci/marble-build.py --kernel
-          grep -aFq 'MARBLE 6.6 / YARP DIAG 01' "$RUNNER_TEMP/marble/out/Image"
+          grep -aFq 'MARBLE 6.6 / YARP DIAG 01' "$RUNNER_TEMP/marble/out/arch/arm64/boot/Image"
 
       - name: Check Nova built-in symbols
         if: env.VARIANT == 'nova'
