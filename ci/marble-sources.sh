@@ -95,3 +95,8 @@ fi
 grep -F 'r510928' clang-version.txt
 for tool in ld.lld llvm-ar llvm-nm llvm-objcopy llvm-strip; do test -x "$bin/$tool"; done
 echo "$bin" >> "$GITHUB_PATH"
+
+# Only the isolated YARP diagnostic branch builds the first-screen console.
+test "$GITHUB_REF" = refs/heads/diag/yarp-splash
+install -m 0644 "$repo/ci/marble_splash_diag.c" "$root/src/init/marble_splash_diag.c"
+echo 'obj-y += marble_splash_diag.o' >> "$root/src/init/Makefile"

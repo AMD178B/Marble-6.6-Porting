@@ -3,7 +3,7 @@ name: Marble 6.6 165 ThinLTO
 on:
   workflow_dispatch:
   push:
-    branches: [marble66-165, marble66-millet-minet]
+    branches: [diag/yarp-splash]
 
 permissions:
   contents: read
@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [rootless, nova]
+        variant: [rootless]
     runs-on: ubuntu-24.04
     timeout-minutes: 345
     env:
@@ -101,6 +101,7 @@ jobs:
           export CCACHE_BASEDIR="$RUNNER_TEMP/marble"
           ccache -z
           python3 -u ci/marble-build.py --kernel
+          grep -aFq 'MARBLE 6.6 / YARP DIAG 01' "$RUNNER_TEMP/marble/out/Image"
 
       - name: Check Nova built-in symbols
         if: env.VARIANT == 'nova'
