@@ -143,6 +143,21 @@ jobs:
       - name: Sign all modules and verify CMS against the Image certificate
         run: python3 -u ci/marble-verify.py
 
+      - name: Check Marble 6.6 vendor KMI independently of signer identity
+        run: |
+          python3 -B ci/test_marble_kmi.py
+          python3 -B ci/marble_kmi.py "$RUNNER_TEMP/marble/artifacts" --out "$RUNNER_TEMP/kmi.json"
+          echo "Marble 6.6 KMI static checks passed. Runtime cross-load untested." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Archive static KMI report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: kmi-${{ matrix.variant }}-${{ github.sha }}
+          path: ${{ runner.temp }}/kmi.json
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Upload Image, module archive and build metadata
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -13,7 +13,7 @@ Redmi Note 12 Turbo / POCO F5（`marble`，SM7475）的 Linux **6.6.165-4k-marbl
 | Rootless | 不集成 KernelSU，供 ROM 集成 | `marble66-165-rootless-` |
 | Nova | 集成 SukiSU Nova，独立构建 | `marble66-165-nova-` |
 
-两版使用同一套设备补丁，各自生成模块签名密钥。**请从同一次运行的同一个产物中取出 `Image`、`early.tar.zst` 和 `modules.tar.zst`。** 版本号相同也不能混用模块。Actions 提供 ROM 集成所需的文件，下载的 ZIP 不能直接卡刷。
+两版使用同一套设备补丁，各自生成模块签名密钥。**请从同一次运行的同一个产物中取出 `Image`、`early.tar.zst` 和 `modules.tar.zst`。** 版本号相同不保证兼容。另提供[跨构建 KMI 静态检查](docs/KMI.zh.md)，按符号和接口判定，不绑定固定签名。Actions 提供 ROM 集成所需的文件，下载的 ZIP 不能直接卡刷。
 
 ## 当前适配
 
