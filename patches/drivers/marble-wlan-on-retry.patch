@@ -1,0 +1,95 @@
+diff --git a/qcom/opensource/wlan/platform/cnss2/main.c b/qcom/opensource/wlan/platform/cnss2/main.c
+--- a/qcom/opensource/wlan/platform/cnss2/main.c
++++ b/qcom/opensource/wlan/platform/cnss2/main.c
+@@ -3916,8 +3916,9 @@
+ 	return ret;
+ }
+ 
+-int cnss_self_recovery(struct device *dev,
+-		       enum cnss_recovery_reason reason)
++static int cnss_request_recovery(struct device *dev,
++				 enum cnss_recovery_reason reason,
++				 bool retry_only)
+ {
+ 	struct cnss_plat_data *plat_priv = cnss_bus_dev_to_plat_priv(dev);
+ 
+@@ -3933,8 +3934,24 @@
+ 					      CNSS_DRIVER_EVENT_RETRY_POWERUP,
+ 					      0, NULL);
+ 
++	/* HDD may time out just as an earlier recovery finishes. */
++	if (retry_only)
++		return -EAGAIN;
++
+ 	cnss_schedule_recovery(dev, reason);
+ 	return 0;
++}
++
++int cnss_retry_powerup(struct device *dev)
++{
++	return cnss_request_recovery(dev, CNSS_REASON_DEFAULT, true);
++}
++EXPORT_SYMBOL(cnss_retry_powerup);
++
++int cnss_self_recovery(struct device *dev,
++		       enum cnss_recovery_reason reason)
++{
++	return cnss_request_recovery(dev, reason, false);
+ }
+ EXPORT_SYMBOL(cnss_self_recovery);
+ 
+diff --git a/qcom/opensource/wlan/platform/inc/cnss2.h b/qcom/opensource/wlan/platform/inc/cnss2.h
+--- a/qcom/opensource/wlan/platform/inc/cnss2.h
++++ b/qcom/opensource/wlan/platform/inc/cnss2.h
+@@ -260,6 +260,7 @@
+ extern int cnss_pci_is_device_down(struct device *dev);
+ extern void cnss_schedule_recovery(struct device *dev,
+ 				   enum cnss_recovery_reason reason);
++extern int cnss_retry_powerup(struct device *dev);
+ extern int cnss_self_recovery(struct device *dev,
+ 			      enum cnss_recovery_reason reason);
+ extern int cnss_force_fw_assert(struct device *dev);
+diff --git a/qcom/opensource/wlan/qcacld-3.0/core/hdd/src/wlan_hdd_main.c b/qcom/opensource/wlan/qcacld-3.0/core/hdd/src/wlan_hdd_main.c
+--- a/qcom/opensource/wlan/qcacld-3.0/core/hdd/src/wlan_hdd_main.c
++++ b/qcom/opensource/wlan/qcacld-3.0/core/hdd/src/wlan_hdd_main.c
+@@ -17895,7 +17895,7 @@
+ 				    pld_get_bus_type(hdd_ctx->parent_dev) ==
+ 				    PLD_BUS_TYPE_PCIE)
+ 					pld_device_self_recovery(hdd_ctx->parent_dev,
+-								 PLD_REASON_DEFAULT);
++								 PLD_REASON_RETRY_POWERUP);
+ 			}
+ 			pr_err("Timed-out!!");
+ 			ret = -EINVAL;
+diff --git a/qcom/opensource/wlan/qcacld-3.0/core/pld/inc/pld_common.h b/qcom/opensource/wlan/qcacld-3.0/core/pld/inc/pld_common.h
+--- a/qcom/opensource/wlan/qcacld-3.0/core/pld/inc/pld_common.h
++++ b/qcom/opensource/wlan/qcacld-3.0/core/pld/inc/pld_common.h
+@@ -445,10 +445,12 @@
+  * enum pld_recovery_reason - WLAN host driver recovery reason
+  * @PLD_REASON_DEFAULT: default
+  * @PLD_REASON_LINK_DOWN: PCIe link down
++ * @PLD_REASON_RETRY_POWERUP: retry a failed cold start only
+  */
+ enum pld_recovery_reason {
+ 	PLD_REASON_DEFAULT,
+-	PLD_REASON_LINK_DOWN
++	PLD_REASON_LINK_DOWN,
++	PLD_REASON_RETRY_POWERUP
+ };
+ 
+ #ifdef FEATURE_WLAN_TIME_SYNC_FTM
+diff --git a/qcom/opensource/wlan/qcacld-3.0/core/pld/src/pld_pcie.c b/qcom/opensource/wlan/qcacld-3.0/core/pld/src/pld_pcie.c
+--- a/qcom/opensource/wlan/qcacld-3.0/core/pld/src/pld_pcie.c
++++ b/qcom/opensource/wlan/qcacld-3.0/core/pld/src/pld_pcie.c
+@@ -1026,6 +1026,11 @@
+ 	enum cnss_recovery_reason cnss_reason;
+ 
+ 	switch (reason) {
++	case PLD_REASON_RETRY_POWERUP:
++#ifdef CONFIG_CNSS_OUT_OF_TREE
++		cnss_retry_powerup(dev);
++#endif
++		return;
+ 	case PLD_REASON_LINK_DOWN:
+ 		cnss_reason = CNSS_REASON_LINK_DOWN;
+ 		break;

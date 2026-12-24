@@ -40,6 +40,7 @@ git -C modules apply "$repo/patches/drivers/marble-wlan-recovery.patch"
 git -C modules apply "$repo/patches/drivers/marble-wlan-rx-flush.patch"
 git -C modules apply "$repo/patches/drivers/marble-wlan-qmi-vote.patch"
 git -C modules apply "$repo/patches/drivers/marble-wlan-tx-ac-threshold.patch"
+git -C modules apply "$repo/patches/drivers/marble-wlan-on-retry.patch"
 git -C src apply "$repo/patches/kernel/marble-fp.patch"
 cp "$repo/drivers/input/fingerprint/xiaomi_fingerprint.c" src/drivers/input/fingerprint/
 case "$VARIANT" in

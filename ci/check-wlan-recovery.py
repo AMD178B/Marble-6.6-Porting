@@ -78,7 +78,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert write.index("wait_for_completion_timeout") < write.index("turning_on && cds_is_driver_recovering()") < write.index("pld_device_self_recovery")
     assert "hdd_start_complete(" not in write and "cds_set_recovery_in_progress(" not in write
     extras = ["drivers/marble-wlan-rx-flush.patch", "drivers/marble-wlan-qmi-vote.patch",
-              "drivers/marble-wlan-tx-ac-threshold.patch"]
+              "drivers/marble-wlan-tx-ac-threshold.patch",
+              "drivers/marble-wlan-on-retry.patch"]
     stack = []
     for extra in extras:
         positions.append(script.index('git -C modules apply "$repo/patches/' + extra + '"'))
@@ -108,6 +109,22 @@ with tempfile.TemporaryDirectory() as tmp:
         case = alloc.split(f"case FLOW_POOL_{prev}_PAUSED:", 1)[1].split("case ", 1)[0]
         assert (case.index(f"if (pool->avail_desc > pool->stop_th[DP_TH_{ac}])")
                 < case.index("break;") < case.index(f"act = WLAN_NETIF_{queue}_QUEUE_OFF;"))
+    final = git("show", root + "platform/cnss2/main.c")
+    request = body(final, "static int cnss_request_recovery(")
+    assert (request.index("READ_ONCE(plat_priv->retry_powerup)")
+            < request.index("return cnss_driver_event_post(")
+            < request.index("if (retry_only)") < request.index("return -EAGAIN;")
+            < request.index("cnss_schedule_recovery("))
+    assert "cnss_request_recovery(dev, CNSS_REASON_DEFAULT, true)" in body(final, "int cnss_retry_powerup(")
+    assert "cnss_request_recovery(dev, reason, false)" in body(final, "int cnss_self_recovery(")
+    assert "EXPORT_SYMBOL(cnss_retry_powerup);" in final
+    assert "extern int cnss_retry_powerup(struct device *dev);" in git("show", root + "platform/inc/cnss2.h")
+    pld = git("show", root + "qcacld-3.0/core/pld/src/pld_pcie.c")
+    route = body(pld, "void pld_pcie_device_self_recovery(")
+    assert (route.index("case PLD_REASON_RETRY_POWERUP:") < route.index("cnss_retry_powerup(dev);")
+            < route.index("return;") < route.index("cnss_self_recovery("))
+    final_hdd = git("show", root + "qcacld-3.0/core/hdd/src/wlan_hdd_main.c")
+    assert final_hdd != hdd and final_hdd.replace("PLD_REASON_RETRY_POWERUP", "PLD_REASON_DEFAULT") == hdd
     for extra, snapshot in reversed(stack):
         git("apply", "--cached", "--reverse", str(repo / "patches" / extra))
         assert git("write-tree") == snapshot
