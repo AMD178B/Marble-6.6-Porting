@@ -77,6 +77,20 @@ with tempfile.TemporaryDirectory() as tmp:
     write = body(hdd, "static ssize_t wlan_hdd_state_ctrl_param_write(")
     assert write.index("wait_for_completion_timeout") < write.index("turning_on && cds_is_driver_recovering()") < write.index("pld_device_self_recovery")
     assert "hdd_start_complete(" not in write and "cds_set_recovery_in_progress(" not in write
+    extra = "drivers/marble-wlan-rx-flush.patch"
+    assert script.index('git -C modules apply "$repo/patches/' + extra + '"') > positions[-1]
+    snapshot = git("write-tree")
+    git("apply", "--cached", "--whitespace=error-all", str(repo / "patches" / extra))
+    git("diff", "--cached", "--check", snapshot)
+    rx = git("show", root + "qcacld-3.0/core/dp/txrx3.0/dp_rx_thread.c")
+    assert "nbuf_queued += qdf_nbuf_get_gso_segs(head_ptr);" in rx
+    assert "num_list_elements += qdf_nbuf_get_gso_segs(nbuf_list);" in rx
+    flush = body(rx, "QDF_STATUS dp_rx_thread_flush_by_vdev_id(")
+    assert (flush.index("QDF_NBUF_CB_RX_NUM_ELEMENTS_IN_LIST(")
+            < flush.index("num_list_elements += qdf_nbuf_get_gso_segs(nbuf_list_head);")
+            < flush.index("rx_flushed += num_list_elements;") < flush.index("qdf_nbuf_list_free("))
+    git("apply", "--cached", "--reverse", str(repo / "patches" / extra))
+    assert git("write-tree") == snapshot
     git("apply", "--cached", "--reverse", str(repo / "patches" / patches[-1]))
     assert git("write-tree") == before
     print(pin, "patch sequence, source guards, reverse tree OK")

@@ -1,0 +1,13 @@
+diff --git a/qcom/opensource/wlan/qcacld-3.0/core/dp/txrx3.0/dp_rx_thread.c b/qcom/opensource/wlan/qcacld-3.0/core/dp/txrx3.0/dp_rx_thread.c
+index 0697f3781efe..e73c845988a3 100644
+--- a/qcom/opensource/wlan/qcacld-3.0/core/dp/txrx3.0/dp_rx_thread.c
++++ b/qcom/opensource/wlan/qcacld-3.0/core/dp/txrx3.0/dp_rx_thread.c
+@@ -1174,6 +1174,8 @@
+ 		dp_rx_thread_adjust_nbuf_list(nbuf_list_head);
+ 		num_list_elements =
+ 			QDF_NBUF_CB_RX_NUM_ELEMENTS_IN_LIST(nbuf_list_head);
++		/* Match aggregate accounting in enqueue and dequeue. */
++		num_list_elements += qdf_nbuf_get_gso_segs(nbuf_list_head);
+ 		rx_thread->stats.rx_flushed += num_list_elements;
+ 		qdf_nbuf_list_free(nbuf_list_head);
+ 		nbuf_list_head = nbuf_list_next;
