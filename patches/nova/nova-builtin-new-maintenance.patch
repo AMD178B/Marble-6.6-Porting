@@ -74,6 +74,19 @@ index 3a54664..7b982d5 100644
  
  // selinux_setprocattr handler
  static __always_inline int ksu_hide_setprocattr_inline(const char *name, void *value, size_t size)
+diff --git a/kernel/feature/sucompat.c b/kernel/feature/sucompat.c
+index 6ccf37a..f6c8f71 100644
+--- a/kernel/feature/sucompat.c
++++ b/kernel/feature/sucompat.c
+@@ -80,7 +80,7 @@ static int ksu_handle_execveat_init(struct filename *filename, struct user_arg_p
+ 	if (current->pid == 1)
+ 		return -EINVAL;
+ 
+-	if (!is_init(get_current_cred()))
++	if (!is_init(current_cred()))
+ 		return -EINVAL;
+ 
+ 	if (unlikely(!strcmp(filename->name, KSUD_PATH))) {
 diff --git a/kernel/ksu.c b/kernel/ksu.c
 index 9292d37..c44c833 100644
 --- a/kernel/ksu.c

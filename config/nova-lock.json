@@ -10,7 +10,7 @@
     "version_code": 30686,
     "version_marker": "v3.0.0-5a3ec414@builtin-new",
     "maintenance_patch": "patches/nova/nova-builtin-new-maintenance.patch",
-    "maintenance_patch_sha256": "8a1dda46b9df950ab3e186bcdc9938db4f1157e574f6120e8f5ad6bd2aa2c313"
+    "maintenance_patch_sha256": "8600d7b45a4a71fd96beb5a664a85c3b3b0dd6d4729f1ab3c5a06398131e0aae"
   },
   "susfs": {
     "url": "https://gitlab.com/simonpunk/susfs4ksu.git",
