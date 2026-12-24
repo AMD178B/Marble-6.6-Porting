@@ -77,7 +77,8 @@ with tempfile.TemporaryDirectory() as tmp:
     write = body(hdd, "static ssize_t wlan_hdd_state_ctrl_param_write(")
     assert write.index("wait_for_completion_timeout") < write.index("turning_on && cds_is_driver_recovering()") < write.index("pld_device_self_recovery")
     assert "hdd_start_complete(" not in write and "cds_set_recovery_in_progress(" not in write
-    extras = ["drivers/marble-wlan-rx-flush.patch", "drivers/marble-wlan-qmi-vote.patch"]
+    extras = ["drivers/marble-wlan-rx-flush.patch", "drivers/marble-wlan-qmi-vote.patch",
+              "drivers/marble-wlan-tx-ac-threshold.patch"]
     stack = []
     for extra in extras:
         positions.append(script.index('git -C modules apply "$repo/patches/' + extra + '"'))
@@ -101,6 +102,12 @@ with tempfile.TemporaryDirectory() as tmp:
             < get.index("if (ret)") < get.index("goto out;")
             < get.index("qmi_send_usage_count++") < get.index("out:")
             < get.index("mutex_unlock(") < get.index("return ret;"))
+    tx = git("show", root + "qca-wifi-host-cmn/dp/wifi3.0/dp_tx_desc.h")
+    alloc = tx.split("if (qdf_unlikely(is_pause))", 1)[1].split("soc->pause_cb", 1)[0]
+    for prev, ac, queue in (("BE_BK", "VI", "VI"), ("VI", "VO", "VO"), ("VO", "HI", "PRIORITY")):
+        case = alloc.split(f"case FLOW_POOL_{prev}_PAUSED:", 1)[1].split("case ", 1)[0]
+        assert (case.index(f"if (pool->avail_desc > pool->stop_th[DP_TH_{ac}])")
+                < case.index("break;") < case.index(f"act = WLAN_NETIF_{queue}_QUEUE_OFF;"))
     for extra, snapshot in reversed(stack):
         git("apply", "--cached", "--reverse", str(repo / "patches" / extra))
         assert git("write-tree") == snapshot
