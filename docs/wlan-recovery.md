@@ -25,6 +25,23 @@
 
 cnss_pci_set_mhi_state 先检查状态位，也可能在尝试阻止 L1 时失败。此处返回非零不能单独证明 PCIe 已断。若误调 cnss_pci_link_down，平台可能发起 MSM_PCIE_HANDLE_LINKDOWN 或转入 cnss_pci_handle_linkdown，进一步通知固件下线并触发重连。修订后保留原版物理链路故障处理，移除共享路径新增的两处调用。未禁用运行时节能，未修改吞吐参数。
 
-离线测试逐函数比对冻结基线的 suspend_bus、resume_bus、runtime_resume、auto_resume、qmi_send_get。普通系统唤醒错误请求在 bus_lock 外发起，并受芯片、注册、探测、固件状态、错误通知、恢复策略及电源状态约束。运行时回调兜底未接收 cnss_auto_resume 的返回值属于原有行为，本次未改，不能把返回成功作为总线恢复成功的证据。
+W1 阶段离线测试逐函数比对冻结基线的 suspend_bus、resume_bus、runtime_resume、auto_resume、qmi_send_get。普通系统唤醒错误请求在 bus_lock 外发起，并受芯片、注册、探测、固件状态、错误通知、恢复策略及电源状态约束。运行时回调兜底未接收 cnss_auto_resume 的返回值属于原有行为，本次未改，不能把返回成功作为总线恢复成功的证据。
 
 现场排查需先确认运行中的模块版本。连续上下行、短突发间歇流量、系统睡眠再唤醒应分组记录。对齐最后一包、Runtime resume、Failed to set MHI state、PCI link down、FW_DOWN、reinit 和断开关联事件。ColorOS 分支另检查是否先出现 Triggering CNSS recovery via pci_reset。该节点需非零写入才触发，本地主线未添加。若断流前没有相应事件，需另查数据通路、AP 断联与漫游。无故障时序不能归因。
+
+## RC3.1 源码候选
+
+W1 基线为 cec3ee7。Nova 和 Rootless 共用以下四项 WLAN 修复。检查脚本先验证 W1，再逐层检查 W2 并逆序还原。修改沿用原文件许可证。
+
+| 提交 | 修改 | 边界 |
+| --- | --- | --- |
+| 31a6054 | dp_rx_thread.c 按 vdev 清队补计 gso_segs，与正常出队一致 | 需要聚合包在清队时仍排队，纯 TCP 稳态不能直接归因 |
+| d22c686 | QMI 总线恢复失败不递增使用计数，HDD 四处调用失败均跳过 put | PCI_LINK_UP 早于 PCI 使能及 MHI 完成，后续仍可能提前返回成功 |
+| 84f55b2 | dp_tx_desc.h 在暂停更高优先级队列前复核对应停止线 | 默认比例下以 1000 个描述符举例，151→150→151→150 只应暂停 BE/BK，VI 停止线为 120 |
+| b6659a4 | 超时 ON 走 PLD_REASON_RETRY_POWERUP，无失败标记时返回 -EAGAIN，避免迟到请求触发普通恢复 | 事件线程仍复核状态，实际并发时序待验证 |
+
+最后一项在厂商模块间新增 cnss_retry_powerup 导出和引用。CONFIG_CNSS_OUT_OF_TREE 下必须配套使用同版 cnss2.ko 和 qca_cld3_qca6490.ko。禁止新主机驱动搭配旧平台模块。未改变内核 GKI 清单，符号版本、签名与加载兼容性未验证。未定义该配置时专用请求直接返回。
+
+K4 独立提交 c85198c 仅改 Nova 维护补丁和摘要。锁定版本 5a3ec414 的 is_init 同步读凭据且不保留指针，借用 current_cred() 即可。与原维护补丁加单独 K4 的结果树一致。cred_jar 增长待实测。
+
+各提交同时改动公共脚本，单项对照需保留对应的应用行与断言。全部回退可检出原始 cec3ee7。没有设备变更。
