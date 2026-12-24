@@ -1,0 +1,21 @@
+diff --git a/qcom/opensource/wlan/platform/cnss2/pci.c b/qcom/opensource/wlan/platform/cnss2/pci.c
+--- a/qcom/opensource/wlan/platform/cnss2/pci.c
++++ b/qcom/opensource/wlan/platform/cnss2/pci.c
+@@ -5802,11 +5802,16 @@
+ 
+ 	mutex_lock(&pci_priv->bus_lock);
+ 	if (cnss_pci_get_auto_suspended(pci_priv) &&
+-	    !pci_priv->qmi_send_usage_count)
++	    !pci_priv->qmi_send_usage_count) {
+ 		ret = cnss_pci_resume_bus(pci_priv);
++		/* Failed gets have no matching put from the host driver. */
++		if (ret)
++			goto out;
++	}
+ 	pci_priv->qmi_send_usage_count++;
+ 	cnss_pr_buf("Increased QMI send usage count to %d\n",
+ 		    pci_priv->qmi_send_usage_count);
++out:
+ 	mutex_unlock(&pci_priv->bus_lock);
+ 
+ 	return ret;
