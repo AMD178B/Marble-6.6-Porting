@@ -51,8 +51,23 @@ with tempfile.TemporaryDirectory() as tmp:
     assert tail.count("return ") == 1 and "goto out;" not in tail
     assert tail.index("mutex_unlock") < tail.index("cnss_pci_resume_driver") < tail.index("finish:")
     assert tail.index("finish:") < tail.index("drv_connected_last = 0") < tail.index("clear_bit(CNSS_IN_SUSPEND_RESUME")
-    bus = body(pci, "int cnss_pci_resume_bus(")
-    assert bus.count("goto recover;") == 2 and "cnss_pci_link_down(" in bus.split("recover:")[1]
+    # Runtime wake and QMI must not inherit a system-sleep recovery policy.
+    base = git("show", before + root + "platform/cnss2/pci.c")
+    for signature in ("int cnss_pci_resume_bus(", "int cnss_auto_resume(",
+                      "static int cnss_pci_runtime_resume(", "int cnss_pci_qmi_send_get(",
+                      "int cnss_pci_suspend_bus("):
+        assert body(pci, signature) == body(base, signature), signature
+    assert pci.count("cnss_pci_link_down(") == base.count("cnss_pci_link_down(")
+    assert "cnss_pci_link_down(" not in resume and "module_param_cb(pci_reset" not in main
+    assert resume.count("cnss_self_recovery(") == 1
+    assert (resume.index("ret = cnss_pci_resume_bus(") < resume.index("if (ret &&")
+            < resume.index("failed_resume = true") < resume.index("mutex_unlock")
+            < resume.index("clear_bit(CNSS_IN_SUSPEND_RESUME") < resume.index("if (failed_resume")
+            < resume.index("cnss_self_recovery("))
+    for guard in ("CNSS_IN_SUSPEND_RESUME", "PCI_LINK_UP", "CNSS_MHI_SUSPEND",
+                  "pci_is_enabled", "CNSS_DEV_ERR_NOTIFY", "recovery_enabled",
+                  "CNSS_DRIVER_PROBED", "CNSS_FW_READY", "SKIP_RECOVERY"):
+        assert guard in resume, guard
     cold = body(main, "static int cnss_recovery_powerup(")
     assert cold.count("cnss_bus_dev_powerup(") == 2 and "cnss_bus_dev_shutdown(" not in cold
     assert "clear_bit(CNSS_FW_BOOT_RECOVERY" in cold and "clear_bit(CNSS_DRIVER_RECOVERY" in cold

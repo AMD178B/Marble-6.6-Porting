@@ -223,7 +223,7 @@ index ef63b5e..3916f8f 100644
  
  #if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 16, 0))
 diff --git a/qcom/opensource/wlan/platform/cnss2/pci.c b/qcom/opensource/wlan/platform/cnss2/pci.c
-index 868b689..e73899a 100644
+index 868b689..fe3626b 100644
 --- a/qcom/opensource/wlan/platform/cnss2/pci.c
 +++ b/qcom/opensource/wlan/platform/cnss2/pci.c
 @@ -4147,7 +4147,10 @@ static int cnss_qca6290_powerup(struct cnss_pci_data *pci_priv)
@@ -273,42 +273,11 @@ index 868b689..e73899a 100644
  	set_bit(CNSS_DRIVER_UNLOADING, &plat_priv->driver_state);
  	cnss_pci_dev_shutdown(pci_priv);
  	pci_priv->driver_ops = NULL;
-@@ -4964,7 +4981,7 @@ int cnss_pci_resume_bus(struct cnss_pci_data *pci_priv)
- 	if (ret) {
- 		cnss_pr_err("Failed to enable PCI device, err = %d\n",
- 			    ret);
--		goto out;
-+		goto recover;
- 	}
- 
- 	if (pci_priv->saved_state)
-@@ -4973,10 +4990,23 @@ int cnss_pci_resume_bus(struct cnss_pci_data *pci_priv)
- 	pci_set_master(pci_dev);
- 
- skip_enable_pci:
--	if (cnss_pci_set_mhi_state(pci_priv, CNSS_MHI_RESUME))
-+	if (cnss_pci_set_mhi_state(pci_priv, CNSS_MHI_RESUME)) {
- 		ret = -EAGAIN;
-+		goto recover;
-+	}
- out:
- 	return ret;
-+
-+recover:
-+	/* The link is up, but the device is not usable. */
-+	if (pci_priv->device_id == QCA6490_DEVICE_ID &&
-+	    !pci_priv->pci_link_down_ind &&
-+	    !test_bit(CNSS_IN_REBOOT, &pci_priv->plat_priv->driver_state) &&
-+	    !test_bit(CNSS_DRIVER_UNLOADING, &pci_priv->plat_priv->driver_state) &&
-+	    !test_bit(CNSS_DRIVER_IDLE_SHUTDOWN, &pci_priv->plat_priv->driver_state) &&
-+	    !test_bit(CNSS_DRIVER_RECOVERY, &pci_priv->plat_priv->driver_state))
-+		cnss_pci_link_down(&pci_dev->dev);
-+	return ret;
- }
- 
- static int cnss_pci_suspend(struct device *dev)
-@@ -5086,38 +5116,38 @@ static int cnss_pci_resume(struct device *dev)
+@@ -5084,40 +5101,72 @@ static int cnss_pci_resume(struct device *dev)
+ 	struct pci_dev *pci_dev = to_pci_dev(dev);
+ 	struct cnss_pci_data *pci_priv = cnss_get_pci_priv(pci_dev);
  	struct cnss_plat_data *plat_priv;
++	bool failed_resume = false;
  
  	if (!pci_priv)
 -		goto out;
@@ -337,6 +306,16 @@ index 868b689..e73899a 100644
  	if (!pci_priv->disable_pc) {
  		mutex_lock(&pci_priv->bus_lock);
  		ret = cnss_pci_resume_bus(pci_priv);
++		/* A runtime wake or a QMI vote is not a system resume.
++		 * Link training failures already use the native link-down
++		 * path. A rejected MHI transition alone is not link loss.
++		 */
++		if (ret && pci_priv->device_id == QCA6490_DEVICE_ID &&
++		    test_bit(CNSS_IN_SUSPEND_RESUME, &plat_priv->driver_state) &&
++		    pci_priv->pci_link_state == PCI_LINK_UP &&
++		    (!pci_is_enabled(pci_dev) ||
++		     test_bit(CNSS_MHI_SUSPEND, &pci_priv->mhi_state)))
++			failed_resume = true;
  		mutex_unlock(&pci_priv->bus_lock);
  		if (ret)
 -			goto out;
@@ -350,6 +329,27 @@ index 868b689..e73899a 100644
  	clear_bit(CNSS_IN_SUSPEND_RESUME, &plat_priv->driver_state);
  
 -out:
++	/* Do not assert PERST on an up link. Notify HDD outside bus_lock
++	 * only if the system resume still left the transport unusable.
++	 */
++	if (failed_resume && plat_priv->recovery_enabled &&
++	    !pci_priv->pci_link_down_ind &&
++	    pci_priv->pci_link_state == PCI_LINK_UP &&
++	    test_bit(CNSS_DRIVER_REGISTER, &plat_priv->driver_state) &&
++	    test_bit(CNSS_DRIVER_REGISTERED, &plat_priv->driver_state) &&
++	    test_bit(CNSS_DRIVER_PROBED, &plat_priv->driver_state) &&
++	    test_bit(CNSS_FW_READY, &plat_priv->driver_state) &&
++	    !test_bit(CNSS_IN_PANIC, &plat_priv->driver_state) &&
++	    !test_bit(CNSS_DEV_ERR_NOTIFY, &plat_priv->driver_state) &&
++	    !test_bit(SKIP_RECOVERY, &plat_priv->ctrl_params.quirks) &&
++	    cnss_is_device_powered_on(plat_priv) &&
++	    (!pci_is_enabled(pci_dev) ||
++	     test_bit(CNSS_MHI_SUSPEND, &pci_priv->mhi_state))) {
++		cnss_pr_err("System resume incomplete, request WLAN recovery: %d\n",
++			    ret);
++		cnss_self_recovery(dev, CNSS_REASON_DEFAULT);
++	}
++
  	return ret;
  }
  
