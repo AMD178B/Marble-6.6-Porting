@@ -1,0 +1,46 @@
+diff --git a/qcom/opensource/wlan/platform/cnss2/qmi.c b/qcom/opensource/wlan/platform/cnss2/qmi.c
+--- a/qcom/opensource/wlan/platform/cnss2/qmi.c
++++ b/qcom/opensource/wlan/platform/cnss2/qmi.c
+@@ -4025,10 +4025,13 @@
+ {
+ 	int ret = 0;
+ 
+-	if (!plat_priv)
++	if (!plat_priv) {
++		kfree(data);
+ 		return -ENODEV;
++	}
+ 
+ 	if (test_bit(CNSS_QMI_WLFW_CONNECTED, &plat_priv->driver_state)) {
++		kfree(data);
+ 		cnss_pr_err("Unexpected WLFW server arrive\n");
+ 		CNSS_ASSERT(0);
+ 		return -EINVAL;
+@@ -4088,6 +4091,7 @@
+ 	struct cnss_plat_data *plat_priv =
+ 		container_of(qmi_wlfw, struct cnss_plat_data, qmi_wlfw);
+ 	struct cnss_qmi_event_server_arrive_data *event_data;
++	int ret;
+ 
+ 	if (plat_priv && test_bit(CNSS_QMI_DEL_SERVER, &plat_priv->driver_state)) {
+ 		cnss_pr_info("WLFW server delete in progress, Ignore server arrive, state: 0x%lx\n",
+@@ -4105,10 +4109,15 @@
+ 	event_data->node = service->node;
+ 	event_data->port = service->port;
+ 
+-	cnss_driver_event_post(plat_priv, CNSS_DRIVER_EVENT_SERVER_ARRIVE,
+-			       0, event_data);
+-
+-	return 0;
++	/* A rejected event has no consumer. Returning an error also keeps
++	 * QMI from tracking a service we never queued a connection for.
++	 */
++	ret = cnss_driver_event_post(plat_priv, CNSS_DRIVER_EVENT_SERVER_ARRIVE,
++				     0, event_data);
++	if (ret)
++		kfree(event_data);
++
++	return ret;
+ }
+ 
+ static void wlfw_del_server(struct qmi_handle *qmi_wlfw,
