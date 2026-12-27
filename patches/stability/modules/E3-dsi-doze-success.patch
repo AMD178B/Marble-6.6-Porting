@@ -1,0 +1,13 @@
+diff --git a/qcom/opensource/display-drivers/msm/dsi/dsi_panel_mi.c b/qcom/opensource/display-drivers/msm/dsi/dsi_panel_mi.c
+--- a/qcom/opensource/display-drivers/msm/dsi/dsi_panel_mi.c
++++ b/qcom/opensource/display-drivers/msm/dsi/dsi_panel_mi.c
+@@ -590,7 +590,8 @@ static int dsi_panel_mi_apply_doze(struct dsi_panel *panel,
+ 	else if (target == DSI_PANEL_MI_DOZE_OFF)
+ 		dsi_panel_mi_queue_dimming(panel);
+ 
+-	if (!track_dbv || !rc)
++	/* Keep the last successful mode so a failed transition can retry. */
++	if (!rc)
+ 		mi->doze_active = target;
+ 
+ 	return rc;
