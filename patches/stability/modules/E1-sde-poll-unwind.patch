@@ -1,0 +1,39 @@
+diff --git a/qcom/opensource/display-drivers/msm/sde/sde_kms.c b/qcom/opensource/display-drivers/msm/sde/sde_kms.c
+--- a/qcom/opensource/display-drivers/msm/sde/sde_kms.c
++++ b/qcom/opensource/display-drivers/msm/sde/sde_kms.c
+@@ -4201,6 +4201,7 @@ static int sde_kms_pm_suspend(struct device *dev)
+ 	struct drm_connector_list_iter conn_iter;
+ 	struct drm_atomic_state *state = NULL;
+ 	struct sde_kms *sde_kms;
++	bool poll_running;
+ 	int ret = 0, num_crtcs = 0;
+ 
+ 	if (!dev)
+@@ -4214,6 +4215,7 @@ static int sde_kms_pm_suspend(struct device *dev)
+ 	SDE_EVT32(0);
+ 
+ 	/* disable hot-plug polling */
++	poll_running = ddev->mode_config.poll_running;
+ 	drm_kms_helper_poll_disable(ddev);
+ 
+ 	/* if any built-in display is stuck in CS, skip PM suspend entry to
+@@ -4225,7 +4227,8 @@ static int sde_kms_pm_suspend(struct device *dev)
+ 		if (sde_encoder_in_cont_splash(enc) && enc->crtc) {
+ 			SDE_DEBUG("skip PM suspend, splash is enabled on enc:%d\n", DRMID(enc));
+ 			SDE_EVT32(DRMID(enc), SDE_EVTLOG_FUNC_EXIT);
+-			return -EINVAL;
++			ret = -EINVAL;
++			goto restore_poll;
+ 		}
+ 	}
+ 
+@@ -4357,5 +4360,9 @@ static int sde_kms_pm_suspend(struct device *dev)
+ 		sde_kms->cwb_suspending = false;
+ 		mutex_unlock(&sde_kms->secure_transition_lock);
+ 	}
++restore_poll:
++	/* PM skips resume for a device that failed its suspend callback. */
++	if (ret && poll_running)
++		drm_kms_helper_poll_enable(ddev);
+ 	return ret;
+ }
