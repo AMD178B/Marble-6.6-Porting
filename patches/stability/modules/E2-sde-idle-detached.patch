@@ -1,0 +1,14 @@
+diff --git a/qcom/opensource/display-drivers/msm/sde/sde_kms.c b/qcom/opensource/display-drivers/msm/sde/sde_kms.c
+--- a/qcom/opensource/display-drivers/msm/sde/sde_kms.c
++++ b/qcom/opensource/display-drivers/msm/sde/sde_kms.c
+@@ -4112,6 +4112,10 @@ static void _sde_kms_pm_suspend_idle_helper(struct sde_kms *sde_kms,
+ 	drm_for_each_connector_iter(conn, &conn_iter) {
+ 		uint64_t lp;
+ 
++		/* An LP property can outlive its CRTC assignment. */
++		if (!conn->state || !conn->state->crtc)
++			continue;
++
+ 		lp = sde_connector_get_lp(conn);
+ 		if (lp != SDE_MODE_DPMS_LP2)
+ 			continue;
