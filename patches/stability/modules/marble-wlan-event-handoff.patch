@@ -1,0 +1,93 @@
+diff --git a/qcom/opensource/wlan/platform/cnss2/main.c b/qcom/opensource/wlan/platform/cnss2/main.c
+--- a/qcom/opensource/wlan/platform/cnss2/main.c
++++ b/qcom/opensource/wlan/platform/cnss2/main.c
+@@ -65,7 +65,6 @@
+ #define FILE_SYSTEM_READY		1
+ #define FW_READY_TIMEOUT		20000
+ #define FW_ASSERT_TIMEOUT		5000
+-#define CNSS_EVENT_PENDING		2989
+ #define POWER_RESET_MIN_DELAY_MS	100
+ #define MAX_NAME_LEN			12
+ 
+@@ -171,6 +170,7 @@
+ 	struct list_head list;
+ 	enum cnss_driver_event_type type;
+ 	bool sync;
++	bool finished;
+ 	struct completion complete;
+ 	int ret;
+ 	void *data;
+@@ -1699,7 +1699,6 @@
+ 	event->type = type;
+ 	event->data = data;
+ 	init_completion(&event->complete);
+-	event->ret = CNSS_EVENT_PENDING;
+ 	event->sync = !!(flags & CNSS_EVENT_SYNC);
+ 
+ 	spin_lock_irqsave(&plat_priv->event_lock, irq_flags);
+@@ -1718,11 +1717,11 @@
+ 	else
+ 		ret = wait_for_completion_interruptible(&event->complete);
+ 
+-	cnss_pr_dbg("Completed event: %s(%d), state: 0x%lx, ret: %d/%d\n",
+-		    cnss_driver_event_to_str(type), type,
+-		    plat_priv->driver_state, ret, event->ret);
++	/* An interrupted waiter and the worker transfer ownership under
++	 * event_lock. Never use a handler's return value as a pending flag.
++	 */
+ 	spin_lock_irqsave(&plat_priv->event_lock, irq_flags);
+-	if (ret == -ERESTARTSYS && event->ret == CNSS_EVENT_PENDING) {
++	if (ret == -ERESTARTSYS && !event->finished) {
+ 		event->sync = false;
+ 		spin_unlock_irqrestore(&plat_priv->event_lock, irq_flags);
+ 		ret = -EINTR;
+@@ -1730,6 +1729,9 @@
+ 	}
+ 	spin_unlock_irqrestore(&plat_priv->event_lock, irq_flags);
+ 
++	cnss_pr_dbg("Completed event: %s(%d), state: 0x%lx, ret: %d/%d\n",
++		    cnss_driver_event_to_str(type), type,
++		    plat_priv->driver_state, ret, event->ret);
+ 	ret = event->ret;
+ 	kfree(event);
+ 
+@@ -4717,6 +4719,7 @@
+ 	struct cnss_plat_data *plat_priv =
+ 		container_of(work, struct cnss_plat_data, event_work);
+ 	struct cnss_driver_event *event;
++	bool sync;
+ 	unsigned long flags;
+ 	int ret = 0;
+ 
+@@ -4735,11 +4738,12 @@
+ 		event = list_first_entry(&plat_priv->event_list,
+ 					 struct cnss_driver_event, list);
+ 		list_del(&event->list);
++		sync = event->sync;
+ 		spin_unlock_irqrestore(&plat_priv->event_lock, flags);
+ 
+ 		cnss_pr_dbg("Processing driver event: %s%s(%d), state: 0x%lx\n",
+ 			    cnss_driver_event_to_str(event->type),
+-			    event->sync ? "-sync" : "", event->type,
++			    sync ? "-sync" : "", event->type,
+ 			    plat_priv->driver_state);
+ 
+ 		switch (event->type) {
+@@ -4859,14 +4863,14 @@
+ 		default:
+ 			cnss_pr_err("Invalid driver event type: %d",
+ 				    event->type);
+-			kfree(event);
+-			spin_lock_irqsave(&plat_priv->event_lock, flags);
+-			continue;
++			ret = -EINVAL;
++			break;
+ 		}
+ 
+ 		spin_lock_irqsave(&plat_priv->event_lock, flags);
+ 		if (event->sync) {
+ 			event->ret = ret;
++			event->finished = true;
+ 			complete(&event->complete);
+ 			continue;
+ 		}
