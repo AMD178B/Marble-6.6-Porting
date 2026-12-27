@@ -1,0 +1,15 @@
+diff --git a/qcom/opensource/touch-drivers/goodix_berlin_driver/goodix_ts_core.c b/qcom/opensource/touch-drivers/goodix_berlin_driver/goodix_ts_core.c
+--- a/qcom/opensource/touch-drivers/goodix_berlin_driver/goodix_ts_core.c
++++ b/qcom/opensource/touch-drivers/goodix_berlin_driver/goodix_ts_core.c
+@@ -2842,9 +2842,10 @@ skip_to_power_gpio_setup:
+ skip_to_power_gpio_setup:
+ #endif
+ 
++	/* The regular threaded IRQ takes this lock even without QTS. */
++	mutex_init(&core_data->tui_transition_lock);
+ 	qts_en = of_property_read_bool(node, "goodix,qts_en");
+ 	if (qts_en) {
+-		mutex_init(&core_data->tui_transition_lock);
+ 		goodix_ts_fill_qts_vendor_data(&qts_vendor_data, core_data);
+ 
+ 		ret = qts_client_register(&qts_vendor_data);
