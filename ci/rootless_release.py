@@ -39,9 +39,15 @@ def release(src):
     return f"-{branch}-{generation}-g{git(src, 'rev-parse', 'HEAD')[:12]}"
 
 
+def configured_release(root):
+    config = (root / "out/.config").read_text().splitlines()
+    if "CONFIG_ARM64_4K_PAGES=y" not in config:
+        raise ValueError("Marble requires ARM64 4 KiB pages")
+    return release(root / "src") + "-4k"
+
+
 def configure(root):
     src = root / "src"
-    suffix = release(src)
     epoch = git(src, "show", "-s", "--format=%ct")
     date = datetime.fromtimestamp(int(epoch), timezone.utc)
     flags = f"-ffile-prefix-map={root}=. -fdebug-prefix-map={root}=."
@@ -49,7 +55,6 @@ def configure(root):
                       KBUILD_BUILD_VERSION="1", SOURCE_DATE_EPOCH=epoch,
                       KBUILD_BUILD_TIMESTAMP=date.strftime("%a %b %d %T UTC %Y"),
                       KCPPFLAGS=flags, KAFLAGS=flags)
-    return "LOCALVERSION=" + suffix
 
 if __name__ == "__main__":
     import json

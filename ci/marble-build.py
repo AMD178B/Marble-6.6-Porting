@@ -63,13 +63,16 @@ def build(stage):
                      f"KSU_RELEASE_VER={lock['release_version']}",
                      f"KSU_BUILD_REF={lock['branch']}"])
     else:
-        from rootless_release import configure
-        base[base.index("LOCALVERSION=")] = configure(root)
+        from rootless_release import configure, configured_release
+        configure(root)
+    if stage != "--external":
+        subprocess.run(base + ["olddefconfig"], check=True)
+    if not nova:
+        base[base.index("LOCALVERSION=")] += configured_release(root)
     if stage == "--external":
         if not (out / ".marble-signer").is_file():
             raise ValueError("Missing Image certificate precheck")
         return external(root, base)
-    subprocess.run(base + ["olddefconfig"], check=True)
     actual = set((out / ".config").read_text().splitlines())
     required = {"CONFIG_LTO_CLANG_THIN=y", "CONFIG_LTO_CLANG=y", "CONFIG_CFI_CLANG=y",
                 "CONFIG_MI_DCVS_ARBI=y", "CONFIG_QCOM_MEMLAT=m",

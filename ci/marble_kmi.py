@@ -135,7 +135,7 @@ def compare(target, source):
         import re
         version, _, flags = value.partition(" ")
         if flags == EXPECTED.partition(" ")[2] and (
-                value == EXPECTED or re.fullmatch(r"6\.6\.165-android15-8-g[0-9a-f]{12}", version)):
+                value == EXPECTED or re.fullmatch(r"6\.6\.165-android15-8-g[0-9a-f]{12}(?:-4k)?", version)):
             return flags
         return value
     if magic(source["vermagic"]) != magic(target["vermagic"]):

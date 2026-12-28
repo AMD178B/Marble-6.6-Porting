@@ -31,7 +31,10 @@ class Contract(unittest.TestCase):
         target = dict(self.target, vermagic=EXPECTED)
         vm = EXPECTED.replace("-4k-marble-r1", "-android15-8-g123456789abc")
         self.assertEqual(compare(target, dict(self.source, vermagic=vm))["kmi"], "STATIC_MATCH")
-        for bad in (vm + " extra", vm.replace("modversions", ""), vm.replace("-8-", "-9-")):
+        tagged = vm.replace("abc ", "abc-4k ")
+        self.assertEqual(compare(target, dict(self.source, vermagic=tagged))["kmi"], "STATIC_MATCH")
+        for bad in (vm + " extra", vm.replace("modversions", ""), vm.replace("-8-", "-9-"),
+                    tagged.replace("-4k", "-16k"), tagged.replace("-4k", "-4k-4k")):
             self.assertEqual(compare(target, dict(self.source, vermagic=bad))["kmi"], "BLOCKED")
 
     def test_platform_mismatch(self):
