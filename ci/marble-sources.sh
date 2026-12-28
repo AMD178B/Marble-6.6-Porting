@@ -77,6 +77,9 @@ git -C src apply "$repo/patches/kernel/icc-debugfs.patch"
 git -C src apply "$repo/patches/kernel/marble-minet.patch"
 cp "$repo/net/"{marble_flow.h,marble_minet.c,marble_miwill.c} src/net/
 cp "$repo/config/kernels/abi_symbollist.raw" src/
+if [ "$VARIANT" = rootless ]; then
+    python3 -B "$repo/ci/rootless_release.py"
+fi
 mkdir out
 fragments=("$repo/config/kernels/$VARIANT.config" "$repo/config/kernels/marble66-thin.fragment")
 if [ "$VARIANT" = nova ]; then

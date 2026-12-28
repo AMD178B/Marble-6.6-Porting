@@ -15,6 +15,9 @@ out = root / "out"
 dest = root / "artifacts"
 release = (out / "include/config/kernel.release").read_text().strip()
 expected = json.loads((repo / "config/upstream-lock.json").read_text())["kernel_release"]
+if os.environ["VARIANT"] == "rootless":
+    from rootless_release import release as suffix
+    expected = expected.split("-", 1)[0] + suffix(root / "src")
 image = out / "arch/arm64/boot/Image"
 if release != expected or f"Linux version {release} ".encode() not in image.read_bytes():
     raise ValueError(f"Image banner / kernel.release mismatch: {release}, expected {expected}")

@@ -127,9 +127,19 @@ def compare(target, source):
     reasons = []
     if changes or collisions:
         reasons.append("symbol contract")
-    for k in ("vermagic", "dtbo"):
-        if source[k] != target[k]:
-            reasons.append(k)
+    if source["dtbo"] != target["dtbo"]:
+        reasons.append("dtbo")
+    # inspect() requires MODVERSIONS and module_layout for every module.
+    # Mirror same_magic only for the two supported release families.
+    def magic(value):
+        import re
+        version, _, flags = value.partition(" ")
+        if flags == EXPECTED.partition(" ")[2] and (
+                value == EXPECTED or re.fullmatch(r"6\.6\.165-android15-8-g[0-9a-f]{12}", version)):
+            return flags
+        return value
+    if magic(source["vermagic"]) != magic(target["vermagic"]):
+        reasons.append("vermagic")
     same = source["certificate"] == target["certificate"]
     return dict(kmi="BLOCKED" if reasons else "STATIC_MATCH", reasons=reasons,
                 changes=changes, collisions=collisions, same_certificate=same,

@@ -62,6 +62,9 @@ def build(stage):
         base.extend([f"RELEASE_COMMITS={lock['release_commits']}",
                      f"KSU_RELEASE_VER={lock['release_version']}",
                      f"KSU_BUILD_REF={lock['branch']}"])
+    else:
+        from rootless_release import configure
+        base[base.index("LOCALVERSION=")] = configure(root)
     if stage == "--external":
         if not (out / ".marble-signer").is_file():
             raise ValueError("Missing Image certificate precheck")
