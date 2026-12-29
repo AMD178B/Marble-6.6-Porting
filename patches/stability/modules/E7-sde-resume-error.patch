@@ -1,0 +1,11 @@
+--- a/qcom/opensource/display-drivers/msm/sde/sde_kms.c
++++ b/qcom/opensource/display-drivers/msm/sde/sde_kms.c
+@@ -4441,7 +4441,7 @@
+ 	/* enable hot-plug polling */
+ 	drm_kms_helper_poll_enable(ddev);
+ 
+-	return 0;
++	return ret;
+ }
+ 
+ /* Serialize the whole detach set before DRM publishes the new plane state.
