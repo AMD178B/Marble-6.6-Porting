@@ -150,7 +150,12 @@ def external(root, base):
         for dep in deps:
             if not dep.is_file():
                 raise FileNotFoundError(dep)
-        subprocess.run(base + [f"{k}={v}" for k, v in opts.items()] + ["modules"], check=True)
+        env = None
+        if folder.name == "qcacld-3.0" and os.environ["VARIANT"] == "nova":
+            # WLAN diagnostics use __FILE__ from absolute vendor headers.
+            flags = os.environ.get("KCPPFLAGS", "")
+            env = dict(os.environ, KCPPFLAGS=f"{flags} -fmacro-prefix-map={root}=.".strip())
+        subprocess.run(base + [f"{k}={v}" for k, v in opts.items()] + ["modules"], check=True, env=env)
         print("::endgroup::", flush=True)
 
 
