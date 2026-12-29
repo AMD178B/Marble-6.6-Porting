@@ -43,7 +43,7 @@ git -C modules apply "$repo/patches/drivers/marble-wlan-tx-ac-threshold.patch"
 git -C modules apply "$repo/patches/drivers/marble-wlan-on-retry.patch"
 # Each module fix is independently removable. Run after the RC3.1 stack.
 for fix in "$repo"/patches/stability/modules/*.patch; do
-    if [ -f "$fix" ]; then git -C modules apply "$fix"; fi
+    if [ -f "$fix" ]; then git -C modules apply --whitespace=error-all "$fix"; fi
 done
 git -C src apply "$repo/patches/kernel/marble-fp.patch"
 cp "$repo/drivers/input/fingerprint/xiaomi_fingerprint.c" src/drivers/input/fingerprint/

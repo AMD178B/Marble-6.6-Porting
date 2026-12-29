@@ -1,5 +1,7 @@
 * text=auto eol=lf
 *.patch text eol=lf
 *.mbox text eol=lf
+# Unified diff context starts with a space. Check the applied lines in CI.
+patches/stability/modules/*.patch whitespace=-space-before-tab,-blank-at-eol,-blank-at-eof
 *.config text eol=lf
 LICENSES/** -text
