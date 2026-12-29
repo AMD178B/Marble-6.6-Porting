@@ -1,0 +1,38 @@
+--- a/qcom/opensource/display-drivers/msm/sde/sde_kms.c
++++ b/qcom/opensource/display-drivers/msm/sde/sde_kms.c
+@@ -4377,7 +4377,7 @@
+ 	struct sde_kms *sde_kms;
+ 	struct drm_encoder *enc;
+ 	struct drm_modeset_acquire_ctx ctx;
+-	int ret, i;
++	int ret, i, retries = 0;
+ 
+ 	if (!dev)
+ 		return -EINVAL;
+@@ -4417,7 +4417,6 @@
+ 	mutex_unlock(&sde_kms->secure_transition_lock);
+ 
+ 	if (sde_kms->suspend_state) {
+-		sde_kms->suspend_state->acquire_ctx = &ctx;
+ 		for (i = 0; i < TEARDOWN_DEADLOCK_RETRY_MAX; i++) {
+ 			ret = drm_atomic_helper_commit_duplicated_state(
+ 					sde_kms->suspend_state, &ctx);
+@@ -4425,6 +4424,18 @@
+ 				break;
+ 
+ 			drm_modeset_backoff(&ctx);
++			if (i + 1 == TEARDOWN_DEADLOCK_RETRY_MAX)
++				break;
++
++			/* Backoff holds only the contended lock. */
++			do {
++				ret = drm_modeset_lock_all_ctx(ddev, &ctx);
++				if (ret != -EDEADLK)
++					break;
++				drm_modeset_backoff(&ctx);
++			} while (++retries < TEARDOWN_DEADLOCK_RETRY_MAX);
++			if (ret)
++				break;
+ 		}
+ 
+ 		if (ret < 0)
