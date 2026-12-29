@@ -1,19 +1,30 @@
 diff --git a/qcom/opensource/wlan/platform/cnss2/main.c b/qcom/opensource/wlan/platform/cnss2/main.c
 --- a/qcom/opensource/wlan/platform/cnss2/main.c
 +++ b/qcom/opensource/wlan/platform/cnss2/main.c
-@@ -1702,6 +1702,22 @@
+@@ -1666,6 +1666,17 @@
+ 	return "UNKNOWN";
+ };
+ 
++/* Recovery cancels the HDD idle work synchronously on this same worker. */
++static bool cnss_idle_recovery_pending(struct cnss_plat_data *plat_priv)
++{
++	lockdep_assert_held(&plat_priv->event_lock);
++
++	return plat_priv->device_id == QCA6490_DEVICE_ID &&
++		(plat_priv->pending_recovery_events ||
++		 test_bit(CNSS_DRIVER_RECOVERY, &plat_priv->driver_state) ||
++		 test_bit(CNSS_DEV_ERR_NOTIFY, &plat_priv->driver_state));
++}
++
+ int cnss_driver_event_post(struct cnss_plat_data *plat_priv,
+ 			   enum cnss_driver_event_type type,
+ 			   u32 flags, void *data)
+@@ -1702,6 +1713,15 @@
  	event->sync = !!(flags & CNSS_EVENT_SYNC);
  
  	spin_lock_irqsave(&plat_priv->event_lock, irq_flags);
-+	/* Recovery on this same worker synchronously cancels HDD's idle
-+	 * work. That work must never wait behind the recovery cancelling
-+	 * it. Recheck asynchronous recovery flags at enqueue as well.
-+	 */
 +	if (type == CNSS_DRIVER_EVENT_IDLE_SHUTDOWN &&
-+	    plat_priv->device_id == QCA6490_DEVICE_ID &&
-+	    (plat_priv->pending_recovery_events ||
-+	     test_bit(CNSS_DRIVER_RECOVERY, &plat_priv->driver_state) ||
-+	     test_bit(CNSS_DEV_ERR_NOTIFY, &plat_priv->driver_state))) {
++	    cnss_idle_recovery_pending(plat_priv)) {
 +		spin_unlock_irqrestore(&plat_priv->event_lock, irq_flags);
 +		kfree(event);
 +		ret = -EBUSY;
@@ -24,7 +35,37 @@ diff --git a/qcom/opensource/wlan/platform/cnss2/main.c b/qcom/opensource/wlan/p
  	list_add_tail(&event->list, &plat_priv->event_list);
  	spin_unlock_irqrestore(&plat_priv->event_lock, irq_flags);
  
-@@ -4868,6 +4884,8 @@
+@@ -4719,7 +4739,7 @@
+ 	struct cnss_plat_data *plat_priv =
+ 		container_of(work, struct cnss_plat_data, event_work);
+ 	struct cnss_driver_event *event;
+-	bool sync;
++	bool sync, skip_idle;
+ 	unsigned long flags;
+ 	int ret = 0;
+ 
+@@ -4739,6 +4759,9 @@
+ 					 struct cnss_driver_event, list);
+ 		list_del(&event->list);
+ 		sync = event->sync;
++		/* Recovery may have arrived behind an idle request. */
++		skip_idle = event->type == CNSS_DRIVER_EVENT_IDLE_SHUTDOWN &&
++			    cnss_idle_recovery_pending(plat_priv);
+ 		spin_unlock_irqrestore(&plat_priv->event_lock, flags);
+ 
+ 		cnss_pr_dbg("Processing driver event: %s%s(%d), state: 0x%lx\n",
+@@ -4811,6 +4834,10 @@
+ 			ret = cnss_power_up_hdlr(plat_priv);
+ 			break;
+ 		case CNSS_DRIVER_EVENT_IDLE_SHUTDOWN:
++			if (skip_idle) {
++				ret = -EBUSY;
++				break;
++			}
+ 			set_bit(CNSS_DRIVER_IDLE_SHUTDOWN,
+ 				&plat_priv->driver_state);
+ 			fallthrough;
+@@ -4868,6 +4895,8 @@
  		}
  
  		spin_lock_irqsave(&plat_priv->event_lock, flags);
@@ -47,16 +88,14 @@ diff --git a/qcom/opensource/wlan/platform/cnss2/main.h b/qcom/opensource/wlan/p
 diff --git a/qcom/opensource/wlan/qcacld-3.0/core/hdd/src/wlan_hdd_main.c b/qcom/opensource/wlan/qcacld-3.0/core/hdd/src/wlan_hdd_main.c
 --- a/qcom/opensource/wlan/qcacld-3.0/core/hdd/src/wlan_hdd_main.c
 +++ b/qcom/opensource/wlan/qcacld-3.0/core/hdd/src/wlan_hdd_main.c
-@@ -13346,8 +13346,11 @@
+@@ -13346,8 +13346,9 @@
  		hdd_psoc_idle_timer_start(hdd_ctx);
  	}
  
 -	/* Clear the recovery flag for PCIe discrete soc after idle shutdown*/
 -	if (PLD_BUS_TYPE_PCIE == pld_get_bus_type(hdd_ctx->parent_dev))
-+	/* A busy CNSS rejected idle shutdown for recovery. Only the
-+	 * matching recovery path may clear its in-progress flag.
-+	 */
-+	if (ret != -EBUSY &&
++	/* A rejected idle request must not clear a concurrent FW_DOWN. */
++	if (!ret &&
 +	    PLD_BUS_TYPE_PCIE == pld_get_bus_type(hdd_ctx->parent_dev))
  		cds_set_recovery_in_progress(false);
  }
