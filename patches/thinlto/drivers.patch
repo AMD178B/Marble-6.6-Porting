@@ -158,10 +158,10 @@ index b546f16..c48db17 100644
  		rc = dsi_display_dfps_calc_front_porch(
 diff --git a/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als.c b/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als.c
 new file mode 100644
-index 0000000..13943de
+index 0000000..9efb955
 --- /dev/null
 +++ b/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als.c
-@@ -0,0 +1,465 @@
+@@ -0,0 +1,463 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Marble light events and primary display doze brightness. */
 +#include <linux/cdev.h>
@@ -625,14 +625,12 @@ index 0000000..13943de
 +	}
 +	spin_unlock_irqrestore(&event_lock, flags);
 +}
-+
-+
 diff --git a/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als.h b/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als.h
 new file mode 100644
-index 0000000..b929252
+index 0000000..42698e4
 --- /dev/null
 +++ b/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als.h
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,14 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef _DSI_DISPLAY_LEGACY_ALS_H_
 +#define _DSI_DISPLAY_LEGACY_ALS_H_
@@ -647,13 +645,12 @@ index 0000000..b929252
 +			  enum dsi_display_mi_state state, u32 value);
 +
 +#endif
-+
 diff --git a/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als_abi.h b/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als_abi.h
 new file mode 100644
-index 0000000..45e0b07
+index 0000000..1838206
 --- /dev/null
 +++ b/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als_abi.h
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,50 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef _DSI_DISPLAY_LEGACY_ALS_ABI_H_
 +#define _DSI_DISPLAY_LEGACY_ALS_ABI_H_
@@ -704,7 +701,6 @@ index 0000000..45e0b07
 +}
 +
 +#endif
-+
 diff --git a/qcom/opensource/display-drivers/msm/dsi/dsi_display_mi.c b/qcom/opensource/display-drivers/msm/dsi/dsi_display_mi.c
 index 0294b4f..6cc8eff 100644
 --- a/qcom/opensource/display-drivers/msm/dsi/dsi_display_mi.c
