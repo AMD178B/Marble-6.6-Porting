@@ -1,0 +1,63 @@
+diff --git a/qcom/opensource/wlan/platform/cnss2/main.c b/qcom/opensource/wlan/platform/cnss2/main.c
+--- a/qcom/opensource/wlan/platform/cnss2/main.c
++++ b/qcom/opensource/wlan/platform/cnss2/main.c
+@@ -1702,6 +1702,22 @@
+ 	event->sync = !!(flags & CNSS_EVENT_SYNC);
+ 
+ 	spin_lock_irqsave(&plat_priv->event_lock, irq_flags);
++	/* Recovery on this same worker synchronously cancels HDD's idle
++	 * work. That work must never wait behind the recovery cancelling
++	 * it. Recheck asynchronous recovery flags at enqueue as well.
++	 */
++	if (type == CNSS_DRIVER_EVENT_IDLE_SHUTDOWN &&
++	    plat_priv->device_id == QCA6490_DEVICE_ID &&
++	    (plat_priv->pending_recovery_events ||
++	     test_bit(CNSS_DRIVER_RECOVERY, &plat_priv->driver_state) ||
++	     test_bit(CNSS_DEV_ERR_NOTIFY, &plat_priv->driver_state))) {
++		spin_unlock_irqrestore(&plat_priv->event_lock, irq_flags);
++		kfree(event);
++		ret = -EBUSY;
++		goto out;
++	}
++	if (type == CNSS_DRIVER_EVENT_RECOVERY)
++		plat_priv->pending_recovery_events++;
+ 	list_add_tail(&event->list, &plat_priv->event_list);
+ 	spin_unlock_irqrestore(&plat_priv->event_lock, irq_flags);
+ 
+@@ -4868,6 +4884,8 @@
+ 		}
+ 
+ 		spin_lock_irqsave(&plat_priv->event_lock, flags);
++		if (event->type == CNSS_DRIVER_EVENT_RECOVERY)
++			plat_priv->pending_recovery_events--;
+ 		if (event->sync) {
+ 			event->ret = ret;
+ 			event->finished = true;
+diff --git a/qcom/opensource/wlan/platform/cnss2/main.h b/qcom/opensource/wlan/platform/cnss2/main.h
+--- a/qcom/opensource/wlan/platform/cnss2/main.h
++++ b/qcom/opensource/wlan/platform/cnss2/main.h
+@@ -669,6 +669,7 @@
+ 	u8 recovery_enabled;
+ 	u8 recovery_pcss_enabled;
+ 	u8 hds_enabled;
++	u32 pending_recovery_events; /* queued or running, under event_lock */
+ 	unsigned long driver_state;
+ 	struct list_head event_list;
+ 	struct list_head cnss_tcdev_list;
+diff --git a/qcom/opensource/wlan/qcacld-3.0/core/hdd/src/wlan_hdd_main.c b/qcom/opensource/wlan/qcacld-3.0/core/hdd/src/wlan_hdd_main.c
+--- a/qcom/opensource/wlan/qcacld-3.0/core/hdd/src/wlan_hdd_main.c
++++ b/qcom/opensource/wlan/qcacld-3.0/core/hdd/src/wlan_hdd_main.c
+@@ -13346,8 +13346,11 @@
+ 		hdd_psoc_idle_timer_start(hdd_ctx);
+ 	}
+ 
+-	/* Clear the recovery flag for PCIe discrete soc after idle shutdown*/
+-	if (PLD_BUS_TYPE_PCIE == pld_get_bus_type(hdd_ctx->parent_dev))
++	/* A busy CNSS rejected idle shutdown for recovery. Only the
++	 * matching recovery path may clear its in-progress flag.
++	 */
++	if (ret != -EBUSY &&
++	    PLD_BUS_TYPE_PCIE == pld_get_bus_type(hdd_ctx->parent_dev))
+ 		cds_set_recovery_in_progress(false);
+ }
+ 
