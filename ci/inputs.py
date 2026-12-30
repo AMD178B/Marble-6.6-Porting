@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import subprocess as sp
 import sys
+from clang_manifest import manifest
 
 inputs = Path(sys.argv[1])
 lock = json.loads((Path(__file__).resolve().parents[1] / "config/upstream-lock.json").read_text())
@@ -25,7 +26,7 @@ index = layout + "files/kernel66/vendor_dlkm/lib/modules/"
 clang = lock["sources"]["clang"]
 archive = "{url}/+archive/{revision}/{toolchain}.tar.gz".format(**clang)
 files = {
-    "clang.tar.gz": (archive, "274a38cc477768099ff703c55cdb76ef431c05e87b4eabfe96ab572b9a574b6a"),
+    "clang.tar.gz": (archive, "4243b7960a731ea033243c14840e652d8d10b9ce85d26f0b315bb138c2a58f78"),
     "edf.img": (vendor + "firmware/images/vendor_boot.img",
                 "f8bbf2385e64ba7048378193623e4002e3537cbd0f951851e13fe23ab6c6baf8"),
     "dtbo.img": (layout + "firmware/images/dtbo.img",
@@ -39,9 +40,13 @@ for name, (url, digest) in files.items():
     path = target if target.exists() else target.with_suffix(".partial")
     if path != target:
         sp.run(["curl", "-fLsS", "--retry", "3", url, "-o", path], check=True)
-    with path.open("rb") as stream:
-        if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
-            raise ValueError("Unexpected input " + name)
+    if name == "clang.tar.gz":
+        actual = manifest(path)
+    else:
+        with path.open("rb") as stream:
+            actual = hashlib.file_digest(stream, "sha256").hexdigest()
+    if actual != digest:
+        raise ValueError("Unexpected input " + name)
     if path != target:
         path.rename(target)
     print("Verified", name)
