@@ -15,9 +15,8 @@ out = root / "out"
 dest = root / "artifacts"
 release = (out / "include/config/kernel.release").read_text().strip()
 expected = json.loads((repo / "config/upstream-lock.json").read_text())["kernel_release"]
-if os.environ["VARIANT"] == "rootless":
-    from rootless_release import configured_release
-    expected = expected.split("-", 1)[0] + configured_release(root)
+from rootless_release import configured_release
+expected = expected.split("-", 1)[0] + configured_release(root)
 image = out / "arch/arm64/boot/Image"
 if release != expected or f"Linux version {release} ".encode() not in image.read_bytes():
     raise ValueError(f"Image banner / kernel.release mismatch: {release}, expected {expected}")
@@ -28,34 +27,12 @@ if not any(m.removeprefix("kernel/") == "drivers/input/fingerprint/xiaomi_finger
     raise ValueError("Marble fingerdown driver not built into Image")
 if b"xiaomi-fingerprint\0" not in image.read_bytes() or b"fingerdown\0" not in image.read_bytes():
     raise ValueError("Fingerprint OF match or attribute name missing from Image")
-if os.environ["VARIANT"] == "nova":
-    if b"v3.0.0-5a3ec414@builtin-new" not in image.read_bytes():
-        raise ValueError("Nova version missing")
-    marker = json.loads((repo / "config/nova-lock.json").read_text())["nova"]["version_marker"]
-    if marker.encode() not in image.read_bytes():
-        raise ValueError("Nova version marker missing")
-    # These must survive as real kernel symbols for the in-tree hooks and the
-    # KernelPatch bridge. They are hidden from /proc/kallsyms by
-    # CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS, so only the ELF map can prove them.
-    with (out / "System.map").open() as symbols:
-        present = {fields[-1] for line in symbols if (fields := line.split())}
-    wanted = {"ksu_init", "ksu_handle_setresuid", "susfs_init", "sukisu_kpm_bridge",
-              "sukisu_compact_find_symbol", "__arm64_sys_truncate"}
-
-    def has(name):
-        # ThinLTO may internalize a global and append ".llvm.<hash>".
-        return name in present or any(s.startswith(name + ".llvm.") for s in present)
-
-    missing = sorted(name for name in wanted if not has(name))
-    if missing:
-        raise ValueError(f"Missing Nova symbols: {missing}")
-else:
-    if b"v3.0.0-5a3ec414@builtin-new" in image.read_bytes():
-        raise ValueError("Unexpected Nova version in rootless Image")
-    with (out / "System.map").open() as symbols:
-        for line in symbols:
-            if (fields := line.split()) and fields[-1].startswith(("ksu_", "kernelsu_", "susfs_", "sukisu_")):
-                raise ValueError(f"Unexpected root symbol: {fields[-1]}")
+if b"v3.0.0-5a3ec414@builtin-new" in image.read_bytes():
+    raise ValueError("Unexpected Nova version in rootless Image")
+with (out / "System.map").open() as symbols:
+    for line in symbols:
+        if (fields := line.split()) and fields[-1].startswith(("ksu_", "kernelsu_", "susfs_", "sukisu_")):
+            raise ValueError(f"Unexpected root symbol: {fields[-1]}")
 if sys.argv[1:] == ["--cert-only"]:
     check_signer(out, image.read_bytes(), initial=True)
     sys.exit(0)

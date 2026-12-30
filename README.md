@@ -1,33 +1,101 @@
-# Marble 6.6 Porting
+# Marble 6.6 for AOSP
 
-Redmi Note 12 Turbo / POCO F5（`marble`，SM7475）的 Linux **6.6.165-4k-marble-r1** 内核适配仓库。
+## Supported device
 
-[双版本构建](https://github.com/AMD178B/Marble-6.6-Porting/actions/workflows/build-marble-66.yml) · [构建与产物核对](docs/BUILD.zh.md) · [修复记录](docs/FIX-HISTORY.zh.md) · [许可与鸣谢](NOTICE.md)
+Xiaomi marble (Redmi Note 12 Turbo / POCO F5, SM7475). This branch builds a
+Rootless kernel kit for LineageOS and other AOSP-based ROMs targeting stock
+vendor. Device-specific ROM integration is required. LineageOS runtime
+compatibility has not been verified.
 
-`main` 汇总经过双版本构建检查的源码。USB 短时重枚举和长时间混合负载下的内存变化仍在观察，MiWiLL 双 Wi-Fi 冗余待实测。
+## Kernel baseline
 
-## 选择版本
+Linux 6.6.165, android15-6.6, KMI generation 8, 4 KiB pages. The release
+uses the assembled kernel Git ID. The kit retains ThinLTO, CFI, BTF, module
+signatures, symbol versioning, SELinux support and the common stability fixes.
 
-| 版本 | 用途 | 构建产物名前缀 |
+| Area | aosp | main |
 | --- | --- | --- |
-| Rootless | 不集成 KernelSU，供 ROM 集成 | `marble66-165-rootless-` |
-| Nova | 集成 SukiSU Nova，独立构建 | `marble66-165-nova-` |
+| Build | Rootless only, local Linux | HyperOS / HyperT |
+| Memory votes | Qualcomm memlat and DCVS | Includes MI_DCVS_ARBI |
+| Hardware | WALT, KGSL, CNSS, display, touch and fingerprint | Shared device interfaces |
+| Output | Image and matching modules | HyperOS integration workflow |
 
-两版使用同一套设备补丁，各自生成模块签名密钥。**请从同一次运行的同一个产物中取出 `Image`、`early.tar.zst` 和 `modules.tar.zst`。** 版本号相同不保证兼容。另提供[跨构建 KMI 静态检查](docs/KMI.zh.md)，按符号和接口判定，不绑定固定签名。Actions 提供 ROM 集成所需的文件，下载的 ZIP 不能直接卡刷。
+The AOSP kernel drops mi_dcvs_arbi_step and memlat_get_mi_cpu_stats.
+Never mix Image and modules from different builds, even with identical
+uname output. Compare BUILD.json and SHA256SUMS. Each clean build generates
+its own signing key. Keep private build files local.
 
-## 当前适配
+## Build requirements
 
-- **显示与触控**　30 Hz 常显调光、自动亮度、双击唤醒、WB2 与 vblank 修正。配套 DTBO 保留 `36_02_0a` 面板尺寸修正和 9100 mV 马达配置。
-- **调度与内存**　Clang ThinLTO、WALT core_ctl、基于每核快照的 MI_DCVS_ARBI、MGLRU 和以 LZ4 为主算法的 ZRAM。回写与二次重压缩由 ROM 初始化。
-- **充电与指纹**　关闭本机不支持的无线充电路径，恢复 `xiaomi-fingerprint` 的 `fingerdown` 事件接口。
-- **冻结与网络**　Millet 使用 Netlink 31，保留 30 给 CESIUM。内建 Minet 和 MiWiLL，提供原版 `minetd` 需要的两组 Generic Netlink 接口。ROM 端配对要求和验证范围见[集成说明](docs/BUILD.zh.md#rom-配套)。
+Use x86-64 Linux or WSL2 on a case-sensitive Linux filesystem. Use a path
+without spaces. Allow about 25 GiB free space and 16 GiB RAM. Use Python
+3.11 or newer. On Ubuntu 24.04 install the host tools with
 
-## 从哪里开始
+```sh
+sudo apt-get update
+sudo apt-get install -y git ca-certificates curl build-essential bc bison flex gcc-aarch64-linux-gnu libelf-dev libssl-dev libdw-dev liblz4-tool libzstd-dev zstd kmod openssl pahole device-tree-compiler python3 python3-cryptography rsync cpio unzip xz-utils
+```
 
-- **生成内核**　进入 Actions，选择 **Marble 6.6 165 ThinLTO**，在 `main` 上手动运行。一次生成两版。
-- **查看源码**　[源码锁定](config/upstream-lock.json)和 [Nova 锁定](config/nova-lock.json)记录上游版本。[源码准备脚本](ci/marble-sources.sh)按顺序应用 [补丁](patches/)，并放入 [驱动](drivers/)、[公共头文件](include/)和[网络实现](net/)。
-- **集成 ROM**　先看[模块布局](config/module-layout-reference.json)、[用户态兼容层](docs/USERSPACE-COMPAT.zh.md)和[需自行提供的厂商文件](docs/VENDOR-INPUTS.zh.md)。Recovery 与 ROM 由各自项目维护。
+## Build instructions
 
-## 历史资料
+```sh
+git clone -b aosp https://github.com/AMD178B/Marble-6.6-Porting.git
+cd Marble-6.6-Porting
+bash make.sh
+```
 
-复查 r31 Group E 请从 [6.6.144 快照](https://github.com/AMD178B/Marble-6.6-Porting/tree/a2ba55566123c334ef423b2eafcc8ab38b9bbe7c) 开始，配合[离线复现记录](docs/REPRODUCE.zh.md)和[实机对照](verification/)阅读。[早期试验补丁](history/patches/)仅供追溯。
+Use a clean checkout and an unused out directory. Save an earlier out
+directory elsewhere before rebuilding. Public Git repositories and Android
+Clang r510928 are pinned in [the lock file](config/upstream-lock.json).
+[Input checks](ci/inputs.py) pin the toolchain archive, module lists and
+device images. No other checkout or signing key is required. Optional
+MARBLE_INPUTS selects a directory for downloaded inputs only.
+
+## Build outputs
+
+Find the ZIP and its SHA-256 in out/dist. Extract it and run
+`sha256sum -c SHA256SUMS`. The kit includes Image, Image.gz, config,
+Module.symvers, System.map, a public certificate, BUILD.json and these paths.
+
+- vendor_boot/lib/modules contains the early ramdisk modules and indexes.
+- vendor_dlkm/lib/modules contains the complete set, including copies of
+  the early modules. Preload modules.load.gki before modules.load and
+  signal readiness only after successful loading. Preserve the blocklist.
+- dtb/dtb is extracted from the pinned public vendor boot image. The
+  original signed dtbo/dtbo.img is verified and its overlays round-tripped
+  with dtc. Neither is compiled from board sources by this build.
+
+## Vendor requirements
+
+The reference vendor is marble OS3.0.5.0.VMRCNXM. Other revisions need
+independent checks. Match the panel, board ID, firmware, boot header,
+ramdisk layout and AVB chain. Adapt init, fstab, ueventd and SELinux labels
+for the target ROM. Check Power and Thermal HAL nodes, graphics libraries,
+TouchFeature, Goodix, camera and FastRPC. Do not reuse a 5.10 module list.
+A separate system_dlkm layout requires new indexes and dependency checks.
+
+Millet, Minet and MiWiLL interfaces remain available for vendor clients.
+The build does not install or require PowerKeeper or Greeze. Check for
+ROM-specific writes to removed DDR policy nodes.
+
+## Known limitations
+
+This is a developer kit. It cannot be flashed as a ROM. Boot, suspend,
+radio, charging and multimedia need device testing. There is no guarantee
+of compatibility with third-party root implementations. ROM maintainers
+own integration and regression testing. Historical notes describe older
+targets. Use this README for the aosp branch.
+
+## Credits
+
+ZeroArch, Linux contributors, AOSP, Qualcomm Innovation Center, The Linux
+Foundation, tgiraud2007, the SM8450 community, LineageOS contributors and
+BaSO4X for the [public board inputs](https://github.com/BaSO4X/marble_rom_build).
+See [NOTICE](NOTICE.md) and the individual patches for attribution.
+
+## License
+
+Linux kernel changes follow GPL-2.0 and applicable file notices. Original
+documentation is CC BY 4.0. The separate userspace compatibility sources
+are MIT licensed. See [LICENSES](LICENSES/). Check distribution rights for
+device inputs and provide corresponding source when distributing builds.

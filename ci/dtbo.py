@@ -14,7 +14,7 @@ if not binary.is_absolute():
 
 revision = "53db2d2bd5ddc359b20463b5af733cf261aa63f0"
 url = f"https://raw.githubusercontent.com/BaSO4X/marble_rom_build/{revision}/firmware/images/dtbo.img"
-data = sp.check_output(["curl", "-fsSL", "--retry", "3", url])
+data = Path(sys.argv[3]).read_bytes() if len(sys.argv) == 4 else sp.check_output(["curl", "-fsSL", "--retry", "3", url])
 if len(data) != 25165824 or hashlib.sha256(data).hexdigest() != "534314b025c7c039e57fc90307218a09e53a32d36bbcb47f964f6c06c8cdfca8":
     raise ValueError("Unexpected signed Marble DTBO")
 magic, size, header, stride, count, table = struct.unpack_from(">6I", data)

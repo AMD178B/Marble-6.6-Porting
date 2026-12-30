@@ -21,10 +21,6 @@
       "branch": "seventeen",
       "revision": "5d1f51925eacddb7425daa2b87f2724ae6abb473"
     },
-    "nova": {
-      "url": "https://github.com/SukiSU-Nova/SukiSU-Nova.git",
-      "revision": "1439545f12bffe0263690ba862139b70ee5f20cf"
-    },
     "clang": {
       "url": "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86",
       "revision": "921f6da692b1ffc96a0daa7e741373f0089d40b0",

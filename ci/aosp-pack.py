@@ -42,8 +42,8 @@ def unpack(path):
     return modules
 
 
-def layout(control, dlkm):
-    raw = (control / "vendor_boot.img").read_bytes()
+def layout(inputs):
+    raw = (inputs / "edf.img").read_bytes()
     check(digest(raw) == "f8bbf2385e64ba7048378193623e4002e3537cbd0f951851e13fe23ab6c6baf8", "layout")
     size = struct.unpack_from("<I", raw, 24)[0]
     offset = 4096 + ((size + 4095) & ~4095)
@@ -68,12 +68,8 @@ def layout(control, dlkm):
             elif key.startswith("modules."):
                 meta[key] = data[start:start+count]
     check(len(early) == 86 and len(meta) == 4, "early layout")
-    index = json.loads((control.parents[1] / "pack/checks/rootless/vendor_dlkm.json").read_text())
-    late = {}
-    for key in ("modules.dep", "modules.load", "modules.load.gki", "modules.blocklist",
-                "modules.softdep", "modules.alias"):
-        late[key] = (dlkm / key).read_bytes().replace(b"\r\n", b"\n")
-        check(digest(late[key]) == index["files"]["lib/modules/" + key], key)
+    late = {name: (inputs / name).read_bytes() for name in
+            ("modules.load", "modules.load.gki", "modules.blocklist")}
     return dtb, early, meta, late
 
 
@@ -93,8 +89,6 @@ def depgraph(data, prefix):
 
 def partition(part, mods, meta, files, tmp):
     prefix = ("/" if part == "vendor_boot" else "/vendor_dlkm/") + "lib/modules/"
-    expected = depgraph(meta["modules.dep"], prefix)
-    check(expected.keys() == mods.keys(), part)
     root = tmp / part
     base = root / "lib/modules" / release
     folder = base / "kernel"
@@ -106,9 +100,13 @@ def partition(part, mods, meta, files, tmp):
     (base / "modules.order").write_text("".join("kernel/" + n + "\n" for n in sorted(mods)))
     sp.run(["depmod", "-b", root, "-F", tmp / "System.map", "-a", release], check=True)
     actual = depgraph((base / "modules.dep").read_bytes(), "kernel/")
-    check(actual == expected, [k for k in expected if expected[k] != actual.get(k)][:6])
-    for key in ("modules.softdep", "modules.alias"):
-        check(set(active(meta[key])) == set(active((base / key).read_bytes())), key)
+    check(actual.keys() == mods.keys(), part)
+    for key in ("modules.dep", "modules.softdep", "modules.alias"):
+        data = (base / key).read_bytes()
+        if key == "modules.dep":
+            data = data.replace(b"kernel/", prefix.encode())
+            check(depgraph(data, prefix) == actual, key)
+        meta[key] = data
     for key, data in meta.items():
         if key.startswith("modules.load"):
             seq = active(data)
@@ -125,7 +123,7 @@ def partition(part, mods, meta, files, tmp):
     return folder
 
 
-def validate(files, mods, folder, tmp, aosp):
+def validate(files, mods, folder, tmp):
     der = files["certs/signing_key.x509"]
     image_cert(files["Image"], files["System.map"].decode(), der)
     pem = tmp / "public.pem"
@@ -154,7 +152,7 @@ def validate(files, mods, folder, tmp, aosp):
     check(len(magic) == 1 and magic.pop().split()[0] == release.encode(), "vermagic")
     for n, s, crc in refs:
         check(providers.get(s) == crc, (n, s))
-    check(("mi_dcvs_arbi_step" in providers) != aosp, "DDR profile")
+    check("mi_dcvs_arbi_step" not in providers, "DDR profile")
     print("CMS + vermagic", len(mods), "imports", len(refs), "providers", len(providers))
     return len(refs)
 
@@ -166,42 +164,39 @@ def pack(args, tmp):
     files = {n: (batch / n).read_bytes() for n in
              ("Image", "System.map", "Module.symvers", "certs/signing_key.x509")}
     files["config"] = (batch / ".config").read_bytes()
-    baseline = args.control / "artifacts"
-    if args.aosp:
-        expected_config = (baseline / ".config").read_bytes().replace(
-            b"CONFIG_MI_DCVS_ARBI=y", b"# CONFIG_MI_DCVS_ARBI is not set")
-        check(files["config"] == expected_config, "unrelated config change")
-        original = set((baseline / "Module.symvers").read_text().splitlines())
-        current = set(files["Module.symvers"].decode().splitlines())
-        check(not current - original and {line.split()[1] for line in original - current} ==
-              {"mi_dcvs_arbi_step", "memlat_get_mi_cpu_stats"}, "unexpected KMI change")
     files["dtbo/dtbo.img"] = (batch / "dtbo.img").read_bytes()
     check(digest(files["dtbo/dtbo.img"]) == "534314b025c7c039e57fc90307218a09e53a32d36bbcb47f964f6c06c8cdfca8", "dtbo")
     check(("Linux version " + release + " (kernel@build)").encode() in files["Image"], "banner")
     check({b"CONFIG_ARM64_4K_PAGES=y", b"CONFIG_SECURITY_SELINUX=y", b"# CONFIG_KSU is not set",
            b"CONFIG_MODVERSIONS=y", b"CONFIG_MODULE_SIG=y", b"CONFIG_DEBUG_INFO_BTF=y",
-           b"# CONFIG_MI_DCVS_ARBI is not set" if args.aosp else b"CONFIG_MI_DCVS_ARBI=y"}
+           b"# CONFIG_MI_DCVS_ARBI is not set"}
           <= set(files["config"].splitlines()), "config")
-    files["dtb/dtb"], ref, early_meta, late_meta = layout(args.control, args.dlkm)
+    files["dtb/dtb"], ref, early_meta, late_meta = layout(args.inputs)
     mods = unpack(batch / "modules.tar.zst")
     early = unpack(batch / "early.tar.zst")
     check(len(mods) == 441 and early == {k: mods[k] for k in ref}, "early")
     expected = {Path(n).name: h for n, h in manifest(batch / "modules.sha256").items()}
     check({k: digest(v) for k,v in mods.items()} == expected, "inventory")
-    if not args.aosp:
-        check(early == ref and digest(files["Image"]) == "a6e926f043666ca9f11e38fffe31fc985e5a95e806a2bcaed1ca0b890f385485", "control")
     (tmp / "System.map").write_bytes(files["System.map"])
     partition("vendor_boot", early, early_meta, files, tmp)
     folder = partition("vendor_dlkm", mods, late_meta, files, tmp)
-    imports = validate(files, mods, folder, tmp, args.aosp)
-    title = "AOSP" if args.aosp else "Maintenance2"
-    files["README.md"] = (f"# Marble {title} Rootless 4K\n\n{release} · {args.commit} · "
-                          f"{imports} CRC checks\n\n" + (repo / "docs/AOSP.md").read_text()).encode()
+    imports = validate(files, mods, folder, tmp)
+    files["README.md"] = (repo / "README.md").read_bytes()
+    files["BUILD.json"] = (json.dumps(dict(
+        profile="AOSP_ROOTLESS", revision=args.commit, release=release,
+        sources=json.loads((repo / "config/upstream-lock.json").read_text()),
+        snapshot=sp.check_output(["git", "-C", batch.parent / "src", "rev-parse", "HEAD"], text=True).strip(),
+        image_sha256=digest(files["Image"]), config_sha256=digest(files["config"]),
+        cert_sha256=digest(files["certs/signing_key.x509"]),
+        modules_sha256=digest((batch / "modules.sha256").read_bytes()),
+        module_count=len(mods), early_count=len(early), crc_checks=imports,
+        toolchain=(batch.parent / "clang-version.txt").read_text().splitlines()[0]),
+        indent=2) + "\n").encode()
     for n,b in files.items():
         check(not any(p in b for p in (b"/home/", b"/mnt/c/", b"C:\\Users\\", b"BEGIN PRIVATE KEY")), n)
     files["Image.gz"] = gzip.compress(files["Image"], compresslevel=6, mtime=0)
     files["SHA256SUMS"] = "".join(f"{digest(files[n])}  {n}\n" for n in sorted(files)).encode()
-    target = args.output / f"Marble-6.6.165-{title}-Rootless-4K.zip"
+    target = args.output / "Marble-6.6.165-AOSP-Rootless-4K.zip"
     stage = target.with_suffix(".partial")
     with zipfile.ZipFile(stage, "w", zipfile.ZIP_DEFLATED, compresslevel=5) as z:
         for name in sorted(files):
@@ -218,9 +213,9 @@ def pack(args, tmp):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    for arg in ("batch", "control", "dlkm", "output"):
+    for arg in ("batch", "inputs", "output"):
         parser.add_argument(arg, type=Path)
     parser.add_argument("commit")
-    parser.add_argument("--aosp", action="store_true")
+
     with tempfile.TemporaryDirectory() as work:
         pack(parser.parse_args(), Path(work))

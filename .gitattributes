@@ -1,4 +1,7 @@
 * text=auto eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.fragment text eol=lf
 *.patch text eol=lf
 *.mbox text eol=lf
 # Unified diff context starts with a space. Check the applied lines in CI.

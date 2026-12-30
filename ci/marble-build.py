@@ -1,4 +1,4 @@
-"""Build a hosted variant or an isolated local AOSP candidate."""
+"""Build the marble AOSP Rootless target."""
 import json
 import os
 from pathlib import Path
@@ -48,56 +48,30 @@ def sequence(root):
         available.add(folder / "Module.symvers")
 
 
-def selected_profile():
-    variant = os.environ["VARIANT"]
-    profile = os.getenv("MARBLE_PROFILE", "HYPERT_" + variant.upper())
-    variants = {"HYPERT_ROOTLESS": "rootless", "HYPERT_NOVA": "nova",
-                "AOSP_ROOTLESS": "rootless"}
-    if variants.get(profile) != variant:
-        raise ValueError("Inconsistent build profile")
-    return profile
-
-
 def build(stage):
-    aosp = selected_profile() == "AOSP_ROOTLESS"
-    if not aosp and os.getenv("GITHUB_ACTIONS") != "true":
-        raise SystemExit("Use the hosted workflow")
     root = Path(os.environ["RUNNER_TEMP"]) / "marble"
     out = root / "out"
     base = ["make", "-C", str(root / "src"), f"O={out}", "ARCH=arm64", "LLVM=1",
-            "LLVM_IAS=1", "LOCALVERSION=", "CC=ccache clang", "LD=ld.lld",
-            "-j" + str(min(14 if aosp else 6, len(os.sched_getaffinity(0))))]
-    if aosp:
-        base[base.index("CC=ccache clang")] = "CC=clang"
-        if stage != "--external":
-            subprocess.run([root / "src/scripts/config", "--file", out / ".config",
-                            "--disable", "MI_DCVS_ARBI"], check=True)
-        elif "# CONFIG_MI_DCVS_ARBI is not set" not in (out / ".config").read_text().splitlines():
-            raise ValueError("Wrong output tree for AOSP")
-    nova = os.environ["VARIANT"] == "nova"
-    if nova:
-        lock = json.loads((config / "nova-lock.json").read_text())["nova"]
-        base.extend([f"RELEASE_COMMITS={lock['release_commits']}",
-                     f"KSU_RELEASE_VER={lock['release_version']}",
-                     f"KSU_BUILD_REF={lock['branch']}"])
-    else:
-        from rootless_release import configure, configured_release
-        configure(root)
+            "LLVM_IAS=1", "LOCALVERSION=", "CC=clang", "LD=ld.lld",
+            "-j" + str(min(14, len(os.sched_getaffinity(0))))]
+    from rootless_release import configure, configured_release
+    configure(root)
     if stage != "--external":
         subprocess.run(base + ["olddefconfig"], check=True)
-    if not nova:
-        base[base.index("LOCALVERSION=")] += configured_release(root)
+    base[base.index("LOCALVERSION=")] += configured_release(root)
+    if "# CONFIG_MI_DCVS_ARBI is not set" not in (out / ".config").read_text().splitlines():
+        raise ValueError("Wrong DDR policy")
     if stage == "--external":
         if not (out / ".marble-signer").is_file():
             raise ValueError("Missing Image certificate precheck")
         return external(root, base)
     actual = set((out / ".config").read_text().splitlines())
     required = {"CONFIG_LTO_CLANG_THIN=y", "CONFIG_LTO_CLANG=y", "CONFIG_CFI_CLANG=y",
-                "# CONFIG_MI_DCVS_ARBI is not set" if aosp else "CONFIG_MI_DCVS_ARBI=y",
+                "# CONFIG_MI_DCVS_ARBI is not set",
                 "CONFIG_QCOM_MEMLAT=m",
                 "CONFIG_QCOM_DCVS=m", "CONFIG_QCOM_PMU_LIB=m",
                 "CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE=m", "CONFIG_SCHED_WALT=m",
-                "# CONFIG_LTO_NONE is not set", "CONFIG_KSU=y" if nova else "# CONFIG_KSU is not set",
+                "# CONFIG_LTO_NONE is not set", "# CONFIG_KSU is not set",
                 "CONFIG_LRU_GEN=y", "CONFIG_LRU_GEN_ENABLED=y", "CONFIG_ARM64_HW_AFDBM=y",
                 "CONFIG_ZRAM=m", "CONFIG_ZRAM_DEF_COMP_LZ4=y", 'CONFIG_ZRAM_DEF_COMP="lz4"',
                 "CONFIG_ZRAM_WRITEBACK=y", "CONFIG_ZRAM_MEMORY_TRACKING=y",
@@ -111,52 +85,20 @@ def build(stage):
                      "CONFIG_NF_SOCKET_IPV4=y", "CONFIG_NF_SOCKET_IPV6=y"})
     if required - actual:
         raise ValueError(sorted(required - actual))
-    if nova:
-        required_nova = {"CONFIG_KSU_SUSFS=y", "CONFIG_KPM=y", "CONFIG_KSU_MANUAL_HOOK=y",
-                         "CONFIG_KSU_SUSFS_INLINE_HOOK=y", "CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y",
-                         "CONFIG_KSU_LSM_SECURITY_HOOKS=y",
-                         "CONFIG_KALLSYMS=y", "CONFIG_KALLSYMS_ALL=y"}
-        if required_nova - actual:
-            raise ValueError(sorted(required_nova - actual))
-        # Both alternatives depend on !KSU_SUSFS, so kconfig drops them from
-        # .config entirely once SUSFS is on. Assert absence, not "# ... is not set".
-        for line in actual:
-            if line.startswith(("CONFIG_KSU_HACK_ARM64_BRANCH_LINK", "CONFIG_KSU_TAMPER_SYSCALL_TABLE")):
-                raise ValueError(f"SUSFS-incompatible hook selected: {line}")
-        susfs_off = {"# CONFIG_KSU_SUSFS_INLINE_HOOK is not set",
-                     "# CONFIG_KSU_SUSFS_SUS_PATH is not set",
-                     "# CONFIG_KSU_SUSFS_SUS_MOUNT is not set",
-                     "# CONFIG_KSU_SUSFS_SUS_KSTAT is not set",
-                     "# CONFIG_KSU_SUSFS_SPOOF_UNAME is not set",
-                     "# CONFIG_KSU_SUSFS_ENABLE_LOG is not set",
-                     "# CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS is not set",
-                     "# CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG is not set",
-                     "# CONFIG_KSU_SUSFS_OPEN_REDIRECT is not set",
-                     "# CONFIG_KSU_SUSFS_SUS_MAP is not set",
-                     "# CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER is not set"}
-        if susfs_off & actual:
-            raise ValueError(sorted(susfs_off & actual))
     for line in actual:
-        if (not nova and line.startswith(("CONFIG_KSU", "CONFIG_KERNELSU", "CONFIG_KPM"))) or (
-                not nova and line.startswith("CONFIG_") and "SUSFS" in line) or line.startswith(
+        if (line.startswith(("CONFIG_KSU", "CONFIG_KERNELSU", "CONFIG_KPM"))) or (
+                line.startswith("CONFIG_") and "SUSFS" in line) or line.startswith(
                 "CONFIG_ARCH_HAS_NONLEAF_PMD_YOUNG="):
             raise ValueError(f"Unexpected root or MGLRU setting: {line}")
     if "CONFIG_QCOM_HYP_CORE_CTL=y" not in actual:
         print("::warning::Haven hyp_core_ctl unavailable on this tree. WALT core_ctl only.", flush=True)
     subprocess.run(base + ["Image", "modules"], check=True)
-    # The built-in policy must never depend on the modular sampling driver.
-    exports = {row[1]: row[2:4] for row in
-               (line.split() for line in (out / "Module.symvers").read_text().splitlines())
-               if len(row) >= 4}
-    for name, owner in (("memlat_get_mi_cpu_stats", "drivers/soc/qcom/dcvs/memlat"),
-                        ("mi_dcvs_arbi_step", "vmlinux")):
-        if aosp and name in exports:
-            raise ValueError(f"Unexpected MI export: {name}")
-        if not aosp and exports.get(name) != [owner, "EXPORT_SYMBOL_GPL"]:
-            raise ValueError(f"{name}: unexpected provider {exports.get(name)}")
+    names = {row.split()[1] for row in (out / "Module.symvers").read_text().splitlines()}
+    if names & {"memlat_get_mi_cpu_stats", "mi_dcvs_arbi_step"}:
+        raise ValueError("Unexpected MI policy export")
     memlat = out / "drivers/soc/qcom/dcvs/memlat.ko"
     imports = subprocess.check_output(["llvm-nm", "-u", memlat], text=True).split()
-    if ("mi_dcvs_arbi_step" in imports) == aosp:
+    if "mi_dcvs_arbi_step" in imports:
         raise ValueError("memlat.ko does not match the selected DDR policy")
     # Goodix is built out of tree. modpost cannot infer this user during the
     # in-tree TRIM_UNUSED_KSYMS pass, so also keep the export in the whitelist.
@@ -171,12 +113,7 @@ def external(root, base):
         for dep in deps:
             if not dep.is_file():
                 raise FileNotFoundError(dep)
-        env = None
-        if folder.name == "qcacld-3.0" and os.environ["VARIANT"] == "nova":
-            # WLAN diagnostics use __FILE__ from absolute vendor headers.
-            flags = os.environ.get("KCPPFLAGS", "")
-            env = dict(os.environ, KCPPFLAGS=f"{flags} -fmacro-prefix-map={root}=.".strip())
-        subprocess.run(base + [f"{k}={v}" for k, v in opts.items()] + ["modules"], check=True, env=env)
+        subprocess.run(base + [f"{k}={v}" for k, v in opts.items()] + ["modules"], check=True)
         print("::endgroup::", flush=True)
 
 
