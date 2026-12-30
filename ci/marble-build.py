@@ -1,4 +1,4 @@
-"""Build on the Actions runner. Keep a separate, make-free plan for review."""
+"""Build a hosted variant or an isolated local AOSP candidate."""
 import json
 import os
 from pathlib import Path
@@ -48,14 +48,32 @@ def sequence(root):
         available.add(folder / "Module.symvers")
 
 
+def selected_profile():
+    variant = os.environ["VARIANT"]
+    profile = os.getenv("MARBLE_PROFILE", "HYPERT_" + variant.upper())
+    variants = {"HYPERT_ROOTLESS": "rootless", "HYPERT_NOVA": "nova",
+                "AOSP_ROOTLESS": "rootless"}
+    if variants.get(profile) != variant:
+        raise ValueError("Inconsistent build profile")
+    return profile
+
+
 def build(stage):
-    if os.getenv("GITHUB_ACTIONS") != "true":
+    aosp = selected_profile() == "AOSP_ROOTLESS"
+    if not aosp and os.getenv("GITHUB_ACTIONS") != "true":
         raise SystemExit("Use the hosted workflow")
     root = Path(os.environ["RUNNER_TEMP"]) / "marble"
     out = root / "out"
     base = ["make", "-C", str(root / "src"), f"O={out}", "ARCH=arm64", "LLVM=1",
             "LLVM_IAS=1", "LOCALVERSION=", "CC=ccache clang", "LD=ld.lld",
-            "-j" + str(min(6, len(os.sched_getaffinity(0))))]
+            "-j" + str(min(14 if aosp else 6, len(os.sched_getaffinity(0))))]
+    if aosp:
+        base[base.index("CC=ccache clang")] = "CC=clang"
+        if stage != "--external":
+            subprocess.run([root / "src/scripts/config", "--file", out / ".config",
+                            "--disable", "MI_DCVS_ARBI"], check=True)
+        elif "# CONFIG_MI_DCVS_ARBI is not set" not in (out / ".config").read_text().splitlines():
+            raise ValueError("Wrong output tree for AOSP")
     nova = os.environ["VARIANT"] == "nova"
     if nova:
         lock = json.loads((config / "nova-lock.json").read_text())["nova"]
@@ -75,7 +93,8 @@ def build(stage):
         return external(root, base)
     actual = set((out / ".config").read_text().splitlines())
     required = {"CONFIG_LTO_CLANG_THIN=y", "CONFIG_LTO_CLANG=y", "CONFIG_CFI_CLANG=y",
-                "CONFIG_MI_DCVS_ARBI=y", "CONFIG_QCOM_MEMLAT=m",
+                "# CONFIG_MI_DCVS_ARBI is not set" if aosp else "CONFIG_MI_DCVS_ARBI=y",
+                "CONFIG_QCOM_MEMLAT=m",
                 "CONFIG_QCOM_DCVS=m", "CONFIG_QCOM_PMU_LIB=m",
                 "CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE=m", "CONFIG_SCHED_WALT=m",
                 "# CONFIG_LTO_NONE is not set", "CONFIG_KSU=y" if nova else "# CONFIG_KSU is not set",
@@ -131,12 +150,14 @@ def build(stage):
                if len(row) >= 4}
     for name, owner in (("memlat_get_mi_cpu_stats", "drivers/soc/qcom/dcvs/memlat"),
                         ("mi_dcvs_arbi_step", "vmlinux")):
-        if exports.get(name) != [owner, "EXPORT_SYMBOL_GPL"]:
+        if aosp and name in exports:
+            raise ValueError(f"Unexpected MI export: {name}")
+        if not aosp and exports.get(name) != [owner, "EXPORT_SYMBOL_GPL"]:
             raise ValueError(f"{name}: unexpected provider {exports.get(name)}")
     memlat = out / "drivers/soc/qcom/dcvs/memlat.ko"
     imports = subprocess.check_output(["llvm-nm", "-u", memlat], text=True).split()
-    if "mi_dcvs_arbi_step" not in imports:
-        raise ValueError("memlat.ko does not reference the MI policy")
+    if ("mi_dcvs_arbi_step" in imports) == aosp:
+        raise ValueError("memlat.ko does not match the selected DDR policy")
     # Goodix is built out of tree. modpost cannot infer this user during the
     # in-tree TRIM_UNUSED_KSYMS pass, so also keep the export in the whitelist.
     if not any(line.split()[1:2] == ["xiaomi_touch_notify_double_tap"]
