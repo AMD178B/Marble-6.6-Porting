@@ -69,4 +69,5 @@ sha256sum Marble-6.6.165-Maintenance2.zip
 
 若同仓已有名为 `marble-recovery-template`、仅含原 ZIP 的 Actions artifact，可在原手动工作流填入其运行编号 `template_run`。留空跳过打包。请解压下载的 artifact 后再核对内层 ZIP。勿混用不同批次的模块。
 
-仅适用于原安装器支持的 marble / marblein 布局。音量上选 Rootless，下选 Nova，随后确认备份和写入。会同步更新 DTBO 和 Skyward 0.6.1，部分布局还会更新 vendor 或扩容 vendor_dlkm。第三方 Root 可能失效。务必事先保留独立恢复手段，失败后留在 Recovery，使用原机原槽的 MarbleKernelBackups 恢复包。离线验证不能代替实机验收。
+仅适用于原安装器支持的 marble / marblein 布局。音量上选 Rootless，下选 Nova，随后确认备份和写入。会同步更新 DTBO 和 [Skyward 0.6.1 OTA4](https://github.com/AMD178B/skyward/releases/tag/marble-v0.6.1-ota4)，部分布局还会更新 vendor 或扩容 vendor_dlkm。第三方 Root 可能失效。务必事先保留独立恢复手段，失败后留在 Recovery，使用原机原槽的 MarbleKernelBackups 恢复包。离线验证不能代替实机验收。
+离线打包可指定 `--recovery recovery.img`。默认下载上述发布页的固定镜像并核对 SHA-256。该页同时提供 NTFS 组件对应源码。

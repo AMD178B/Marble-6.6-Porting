@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import tempfile
+import urllib.request
 import zipfile
 
 from marble_kmi import compare, inspect, require, unpack
@@ -15,6 +16,8 @@ from marble_kmi import compare, inspect, require, unpack
 TEMPLATE = "9378ccaeacd7ab8063024b8beec0cc9fc149d63e4a6bbec63222f4e8b6fe755e"
 OUTPUT = "Marble-6.6.165-Maintenance2.zip"
 NOVA = "6.6.165-4k-marble-r1"
+SKYWARD = "https://github.com/AMD178B/skyward/releases/download/marble-v0.6.1-ota4/skyward-v0.6.1-marble.img"
+RECOVERY_SHA = "64200f5c29ff40f356306001be9cdb7fb1e173751dd18eed4336f9441c09b0f3"
 
 
 def digest(data):
@@ -89,6 +92,7 @@ def variant_payload(template, changes, variant, src, report):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--recovery", type=Path, help="Local copy of the pinned Skyward OTA4 image")
     for name in ("template", "rootless", "nova"):
         parser.add_argument(name, type=Path)
     args = parser.parse_args()
@@ -97,6 +101,12 @@ def main():
         with zipfile.ZipFile(stream) as template:
             changes = {}
             profile = json.loads(template.read("profile.json"))
+            with (args.recovery.open("rb") if args.recovery else urllib.request.urlopen(SKYWARD, timeout=120)) as f:
+                recovery = f.read(104857601)
+            require(len(recovery) == 104857600 and digest(recovery) == RECOVERY_SHA, "Wrong Skyward image")
+            changes["recovery/skyward-v4"] = recovery[:-64].rstrip(b"\0")
+            changes["recovery/skyward-avb-footer"] = recovery[-64:]
+            profile["recovery_sha256"] = RECOVERY_SHA
             del profile["run50038931314"]
             profile["release_revision"] = "6.6.165-Maintenance2"
             bindings = profile["builds"] = {}
@@ -119,6 +129,9 @@ def main():
             prompt = '    option=$(choose "选择 6.6.165'.encode()
             warning = '    ui "不保证保留其他 Root 方案 / Other root methods may stop working"\n'
             changes["install.sh"] = replace(template.read("install.sh"), prompt, warning.encode() + prompt)
+            require(changes["install.sh"].count(b"Skyward 0.6.1 AMD178B") == 2, "Recovery prompt")
+            changes["install.sh"] = changes["install.sh"].replace(b"Skyward 0.6.1 AMD178B",
+                                                                  b"Skyward 0.6.1 OTA4 AMD178B")
             require(set(changes) <= set(template.namelist()), "Unexpected installer layout")
             with tempfile.TemporaryDirectory(dir=".") as work:
                 temp = Path(work) / OUTPUT
