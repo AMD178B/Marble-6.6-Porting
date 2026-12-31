@@ -29,6 +29,7 @@ for i in 0 1; do
     test "$(git -C src write-tree)" = "$(jq -er ".updates[$i].merged_tree" "$repo/config/upstream-lock.json")"
 done
 grep -qx 'SUBLEVEL = 167' src/Makefile
+git -C src apply --index --whitespace=error-all "$repo/patches/kernel/marble-6.6.167-mm-kabi.patch"
 git -C src apply "$repo/patches/kernel/ufs-resume.patch"
 git -C src apply --exclude='KernelSU/*' "$repo/patches/kernel/seccomp-detached-filter.patch"
 git -C src apply "$repo/patches/thinlto/kernel.patch"
