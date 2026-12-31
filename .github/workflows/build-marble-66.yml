@@ -2,6 +2,11 @@ name: Marble 6.6 165 ThinLTO
 
 on:
   workflow_dispatch:
+    inputs:
+      template_run:
+        description: "Optional run ID containing the original marble-recovery-template artifact"
+        required: false
+        type: string
   push:
     branches: [marble66-165, marble66-millet-minet]
 
@@ -184,3 +189,40 @@ jobs:
         run: |
           df -h "$RUNNER_TEMP"
           ccache -s || true
+
+  recovery:
+    needs: kernel
+    if: github.event_name == 'workflow_dispatch' && inputs.template_run != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: marble66-165-*-${{ github.sha }}
+          path: builds
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: marble-recovery-template
+          path: template
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.template_run }}
+      - name: Refresh both Recovery payloads
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y kmod zstd openssl binutils
+          python3 -B ci/makezip.py template/*.zip builds/marble66-165-{rootless,nova}-"$GITHUB_SHA"
+          sha256sum Marble-6.6.165-Maintenance2.zip > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: recovery-${{ github.sha }}
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            Marble-6.6.165-Maintenance2.zip
+            SHA256SUMS
