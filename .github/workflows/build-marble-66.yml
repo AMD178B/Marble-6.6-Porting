@@ -1,4 +1,4 @@
-name: Marble 6.6 165 ThinLTO
+name: Marble 6.6 167 TEST ThinLTO
 
 on:
   workflow_dispatch:
@@ -7,8 +7,6 @@ on:
         description: "Optional run ID containing the original marble-recovery-template artifact"
         required: false
         type: string
-  push:
-    branches: [marble66-165, marble66-millet-minet]
 
 permissions:
   contents: read
@@ -166,7 +164,7 @@ jobs:
       - name: Upload Image, module archive and build metadata
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: marble66-165-${{ matrix.variant }}-${{ github.sha }}
+          name: marble66-167-${{ matrix.variant }}-${{ github.sha }}
           if-no-files-found: error
           include-hidden-files: true
           retention-days: 14
@@ -203,7 +201,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          pattern: marble66-165-*-${{ github.sha }}
+          pattern: marble66-167-*-${{ github.sha }}
           path: builds
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -216,13 +214,13 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y kmod zstd openssl binutils
-          python3 -B ci/makezip.py template/*.zip builds/marble66-165-{rootless,nova}-"$GITHUB_SHA"
-          sha256sum Marble-6.6.165-Maintenance2.zip > SHA256SUMS
+          python3 -B ci/makezip.py template/*.zip builds/marble66-167-{rootless,nova}-"$GITHUB_SHA"
+          sha256sum Marble-6.6.167-TEST.zip > SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: recovery-${{ github.sha }}
           if-no-files-found: error
           compression-level: 0
           path: |
-            Marble-6.6.165-Maintenance2.zip
+            Marble-6.6.167-TEST.zip
             SHA256SUMS

@@ -14,8 +14,8 @@ import zipfile
 from marble_kmi import compare, inspect, require, unpack
 
 TEMPLATE = "9378ccaeacd7ab8063024b8beec0cc9fc149d63e4a6bbec63222f4e8b6fe755e"
-OUTPUT = "Marble-6.6.165-Maintenance2.zip"
-NOVA = "6.6.165-4k-marble-r1"
+OUTPUT = "Marble-6.6.167-TEST.zip"
+NOVA = "6.6.167-4k-marble-r1"
 SKYWARD = "https://github.com/AMD178B/skyward/releases/download/marble-v0.6.1-ota4/skyward-v0.6.1-marble.img"
 RECOVERY_SHA = "64200f5c29ff40f356306001be9cdb7fb1e173751dd18eed4336f9441c09b0f3"
 
@@ -36,7 +36,7 @@ def replace(data, old, new):
 def variant_payload(template, changes, variant, src, report):
     release = report["vermagic"].split()[0]
     if variant == "rootless":
-        require(re.fullmatch(r"6\.6\.165-android15-8-g[0-9a-f]{12}-4k", release), release)
+        require(re.fullmatch(r"6\.6\.167-android15-8-g[0-9a-f]{12}-4k", release), release)
     else:
         require(release == NOVA, release)
     image = (src / "Image").read_bytes()
@@ -108,7 +108,7 @@ def main():
             changes["recovery/skyward-avb-footer"] = recovery[-64:]
             profile["recovery_sha256"] = RECOVERY_SHA
             del profile["run50038931314"]
-            profile["release_revision"] = "6.6.165-Maintenance2"
+            profile["release_revision"] = "6.6.167-TEST"
             bindings = profile["builds"] = {}
             reports = []
             for variant in ("rootless", "nova"):
@@ -125,10 +125,10 @@ def main():
             stage = replace(template.read("stage/stage.py"), b'config["run50038931314"]',
                             b'config["builds"]')
             changes["stage/stage.py"] = replace(stage, b'kernel_name(kernel) != "6.6.165-4k-marble-r1"',
-                                                b'kernel_name(kernel) != binding["release"]')
+                                                b'kernel_name(kernel) != binding["release"]').replace(b"6.6.165 module", b"6.6.167 module")
             prompt = '    option=$(choose "选择 6.6.165'.encode()
             warning = '    ui "不保证保留其他 Root 方案 / Other root methods may stop working"\n'
-            changes["install.sh"] = replace(template.read("install.sh"), prompt, warning.encode() + prompt)
+            changes["install.sh"] = replace(template.read("install.sh"), prompt, warning.encode() + prompt).replace(b"6.6.165", b"6.6.167 TEST")
             require(changes["install.sh"].count(b"Skyward 0.6.1 AMD178B") == 2, "Recovery prompt")
             changes["install.sh"] = changes["install.sh"].replace(b"Skyward 0.6.1 AMD178B",
                                                                   b"Skyward 0.6.1 OTA4 AMD178B")
