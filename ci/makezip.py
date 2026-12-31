@@ -33,6 +33,18 @@ def replace(data, old, new):
     return data.replace(old, new)
 
 
+def acm_aliases(index, module):
+    # Keep the template priority and include the new CH34x device matches.
+    anchor = b"alias usb:v1A86p55D3d*dc*dsc*dp*ic*isc*ip*in* cdc_acm\n"
+    lines = [b"usb:v1A86p55D4d*dc*dsc*dp*ic*isc*ip*in*",
+             b"usb:v1A86p55DEd*dc*dsc*dp*ic02isc*ip*in*"]
+    extra = b""
+    for alias in lines:
+        require(b"alias=" + alias + b"\0" in module and alias not in index, alias)
+        extra += b"alias " + alias + b" cdc_acm\n"
+    return replace(index, anchor, anchor + extra)
+
+
 def variant_payload(template, changes, variant, src, report):
     release = report["vermagic"].split()[0]
     if variant == "rootless":
@@ -72,6 +84,8 @@ def variant_payload(template, changes, variant, src, report):
             for path, action in actions.items():
                 name = Path(path).name
                 data = modules[name] if path.endswith(".ko") else old.read(action["payload"])
+                if not early and name == "modules.alias":
+                    data = acm_aliases(data, late["cdc-acm.ko"])
                 if name in modules:
                     require(data == late[name], name)
                 key = "files/" + digest(data)
