@@ -23,7 +23,12 @@ fetch_source modules vendor_modules
 ln -s src sm8450
 git -C src apply --index "$repo/patches/kernel/stable-6.6.165.patch"
 test "$(git -C src write-tree)" = "$(jq -r '.stable.merged_tree' "$repo/config/upstream-lock.json")"
-grep -qx 'SUBLEVEL = 165' src/Makefile
+for i in 0 1; do
+    version=$(jq -er ".updates[$i].tag" "$repo/config/upstream-lock.json")
+    git -C src apply --index --whitespace=error-all "$repo/patches/kernel/stable-${version#v}.patch"
+    test "$(git -C src write-tree)" = "$(jq -er ".updates[$i].merged_tree" "$repo/config/upstream-lock.json")"
+done
+grep -qx 'SUBLEVEL = 167' src/Makefile
 git -C src apply "$repo/patches/kernel/ufs-resume.patch"
 git -C src apply --exclude='KernelSU/*' "$repo/patches/kernel/seccomp-detached-filter.patch"
 git -C src apply "$repo/patches/thinlto/kernel.patch"

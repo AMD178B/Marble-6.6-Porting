@@ -1,6 +1,6 @@
 {
-  "rootless_tree": "1e755f42312e8825ade68ee05c000cfefc769498",
-  "kernel_release": "6.6.165-4k-marble-r1",
+  "rootless_tree": "220531427fe23d68f7708f1970658cefae86d4b1",
+  "kernel_release": "6.6.167-4k-marble-r1",
   "sources": {
     "kernel": {
       "url": "https://github.com/tgiraud2007/android_kernel_xiaomi_sm8450-6.6.git",
@@ -37,5 +37,19 @@
     "source": "https://cdn.kernel.org/pub/linux/kernel/v6.x/incr/patch-6.6.164-165.xz",
     "source_sha256": "8de21a1ac312486e64154754b6c6fbf4d78f68076c6ee40bb48e49e77e8fa44d",
     "merged_tree": "817611fab6bd61e2e38767e95662e347322a13a8"
-  }
+  },
+  "updates": [
+    {
+      "tag": "v6.6.166",
+      "commit": "92d8838b168bf8ed26c1ac4cc2704287f121cb75",
+      "ack_base": "b0fc5150f61f4a604c9c747947c6128cb568091c",
+      "ack_merge": "36c982d2ebf0cc97ff6de43b0a7405042abdca21",
+      "merged_tree": "df1d6f5dddca3b92e7618123986f963fe961be1b"
+    },
+    {
+      "tag": "v6.6.167",
+      "commit": "dc1e444b4f6a788a92def580e7e41aa4046745a7",
+      "merged_tree": "bde1b2278bc809fe65a44072c2e6df509a202888"
+    }
+  ]
 }

@@ -3,5 +3,6 @@
 *.mbox text eol=lf
 # Unified diff context starts with a space. Check the applied lines in CI.
 patches/stability/modules/*.patch whitespace=-space-before-tab,-blank-at-eol,-blank-at-eof
+patches/kernel/stable-6.6.16[67].patch whitespace=-space-before-tab,-blank-at-eol,-blank-at-eof
 *.config text eol=lf
 LICENSES/** -text
