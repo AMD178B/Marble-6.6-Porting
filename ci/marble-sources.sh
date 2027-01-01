@@ -55,6 +55,7 @@ git -C src apply "$repo/patches/kernel/marble-fp.patch"
 cp "$repo/drivers/input/fingerprint/xiaomi_fingerprint.c" src/drivers/input/fingerprint/
 case "$VARIANT" in
 nova)
+    test "$(jq -er .kernel_release "$repo/config/nova-lock.json")" = "$(jq -er .kernel_release "$repo/config/upstream-lock.json")"
     # The Nova variant builds the builtin-new branch. It is a single-unit
     # kernel/ tree, not the old drivers/kernelsu Kbuild layout, so the
     # in-tree drivers/kernelsu slot becomes a symlink to it.
