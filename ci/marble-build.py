@@ -134,9 +134,14 @@ def build(stage):
         if exports.get(name) != [owner, "EXPORT_SYMBOL_GPL"]:
             raise ValueError(f"{name}: unexpected provider {exports.get(name)}")
     memlat = out / "drivers/soc/qcom/dcvs/memlat.ko"
-    imports = subprocess.check_output(["llvm-nm", "-u", memlat], text=True).split()
-    if "mi_dcvs_arbi_step" not in imports:
-        raise ValueError("memlat.ko does not reference the MI policy")
+    policy = "mi_dcvs_arbi_step"
+    imports = subprocess.check_output(["llvm-nm", "-u", memlat], text=True)
+    if not any(line.split() == ["w", policy] for line in imports.splitlines()):
+        raise ValueError("memlat.ko must import the optional MI policy weakly")
+    relocs = subprocess.check_output(["llvm-readelf", "-Wr", memlat], text=True)
+    refs = [line.split()[2] for line in relocs.splitlines() if policy in line.split()]
+    if refs != ["R_AARCH64_ABS64"]:
+        raise ValueError(f"Unexpected MI policy relocations: {refs}")
     # Goodix is built out of tree. modpost cannot infer this user during the
     # in-tree TRIM_UNUSED_KSYMS pass, so also keep the export in the whitelist.
     if not any(line.split()[1:2] == ["xiaomi_touch_notify_double_tap"]

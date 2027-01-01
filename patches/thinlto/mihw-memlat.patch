@@ -33,7 +33,7 @@
  #include <trace/hooks/sched.h>
  #include <soc/qcom/dcvs.h>
  #include <soc/qcom/pmu_lib.h>
-@@ -827,6 +834,136 @@
+@@ -827,6 +834,145 @@
  	return mem_khz;
  }
  
@@ -122,6 +122,14 @@
 +}
 +EXPORT_SYMBOL_GPL(memlat_get_mi_cpu_stats);
 +
++/*
++ * Resolve a built-in policy once at module load. A missing weak export
++ * leaves this slot NULL. Keep the relocation in data so arm64 does not
++ * need to branch or address a missing symbol with a limited PC range.
++ */
++extern typeof(mi_dcvs_arbi_step) mi_dcvs_arbi_step __weak;
++static typeof(mi_dcvs_arbi_step) *mi_policy __ro_after_init = mi_dcvs_arbi_step;
++
 +/* Preserve Qualcomm's selected CPU, clamp the change to one valid map row. */
 +static u32 mi_ddr_vote(struct memlat_mon *mon, unsigned int cpu, u32 mhz,
 +		       u32 original, unsigned int seq)
@@ -129,15 +137,16 @@
 +	const struct cpufreq_memfreq_map *map = mon->freq_map;
 +	struct mi_memlat_cpu_stats stats;
 +	u32 count = mon->freq_map_len, i, base = 0, idx = 0;
++	typeof(mi_dcvs_arbi_step) *policy = READ_ONCE(mi_policy);
 +	u32 adjusted = mhz;
 +	int step;
 +
-+	if (mon->memlat_grp->hw_type != DCVS_DDR || mon->is_compute ||
++	if (!policy || mon->memlat_grp->hw_type != DCVS_DDR || mon->is_compute ||
 +	    !mhz || !original || !map || count < 2 ||
 +	    memlat_get_mi_cpu_stats(cpu, &stats) || read_seqcount_retry(&mi_seq, seq))
 +		return original;
 +
-+	step = mi_dcvs_arbi_step(&stats, &adjusted);
++	step = policy(&stats, &adjusted);
 +	if (!step && adjusted == mhz)
 +		return original;
 +
@@ -170,7 +179,7 @@
  static void calculate_sampling_stats(void)
  {
  	int i, grp, cpu, level = 0;
-@@ -836,6 +973,9 @@
+@@ -836,6 +982,9 @@
  	struct memlat_group *memlat_grp;
  	ktime_t now = ktime_get();
  	s64 delta_us, update_us;
@@ -180,7 +189,7 @@
  
  	update_us = ktime_us_delta(now, memlat_data->last_update_ts);
  	memlat_data->last_update_ts = now;
-@@ -850,6 +990,10 @@
+@@ -850,6 +999,10 @@
  		level++;
  	}
  
@@ -191,7 +200,7 @@
  	for_each_possible_cpu(cpu) {
  		stats = per_cpu(sampling_stats, cpu);
  		delta = &stats->delta;
-@@ -924,8 +1068,14 @@
+@@ -924,8 +1077,14 @@
  					stats->fe_stall_pct);
  
  		}
@@ -206,7 +215,7 @@
  
  	for_each_possible_cpu(cpu) {
  		stats = per_cpu(sampling_stats, cpu);
-@@ -972,6 +1122,9 @@
+@@ -972,6 +1131,9 @@
  	u32 max_memfreq, max_cpufreq = 0;
  	u32 max_cpufreq_scaled = 0, ipm_diff;
  	u32 hw = mon->memlat_grp->hw_type;
@@ -216,7 +225,7 @@
  
  	if (hw >= NUM_DCVS_HW_TYPES)
  		return;
-@@ -1001,6 +1154,9 @@
+@@ -1001,6 +1163,9 @@
  	}
  
  	max_memfreq = cpufreq_to_memfreq(mon, max_cpufreq);
