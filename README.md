@@ -1,19 +1,14 @@
 # Marble 6.6 Porting
 
-Redmi Note 12 Turbo / POCO F5（`marble`，SM7475）的 Linux **6.6.165-4k-marble-r1** 内核适配仓库。
+Redmi Note 12 Turbo / POCO F5（`marble`，SM7475）的 Linux **6.6.167 Rootless** 维护分支，供 HyperT 集成。
 
-[双版本构建](https://github.com/AMD178B/Marble-6.6-Porting/actions/workflows/build-marble-66.yml) · [构建与产物核对](docs/BUILD.zh.md) · [修复记录](docs/FIX-HISTORY.zh.md) · [许可与鸣谢](NOTICE.md)
+实测版本为 `6.6.167-android15-8-gb553174e14ae-4k`。构建工程提交为 [62596ba](https://github.com/AMD178B/Marble-6.6-Porting/commit/62596ba605bd1820c5e182434e4790836978fdbb)。版本中的哈希来自[构建时生成的内核源码快照](ci/rootless_release.py)，对应 `b553174e14ae3f79ee3098bbad0e564736f18cb1`。
 
-`main` 汇总经过双版本构建检查的源码。USB 短时重枚举和长时间混合负载下的内存变化仍在观察，MiWiLL 双 Wi-Fi 冗余待实测。
+保留小米带宽仲裁，缺少可选接口时 MEMLAT 沿用高通原生调频路径。同步更新 CDC ACM 模块别名。
 
-## 选择版本
+本分支仅验收 Rootless。工作流中的 Nova 和双版本测试包不在交付范围。集成时请配套使用同一批次的内核、vendor_boot 和 vendor_dlkm 模块及索引。
 
-| 版本 | 用途 | 构建产物名前缀 |
-| --- | --- | --- |
-| Rootless | 不集成 KernelSU，供 ROM 集成 | `marble66-165-rootless-` |
-| Nova | 集成 SukiSU Nova，独立构建 | `marble66-165-nova-` |
-
-两版使用同一套设备补丁，各自生成模块签名密钥。**请从同一次运行的同一个产物中取出 `Image`、`early.tar.zst` 和 `modules.tar.zst`。** 版本号相同不保证兼容。另提供[跨构建 KMI 静态检查](docs/KMI.zh.md)，按符号和接口判定，不绑定固定签名。Actions 提供 ROM 集成所需的文件，下载的 ZIP 不能直接卡刷。
+[构建流程参考](docs/BUILD.zh.md) · [修复记录](docs/FIX-HISTORY.zh.md) · [许可与鸣谢](NOTICE.md)
 
 ## 当前适配
 
@@ -24,7 +19,7 @@ Redmi Note 12 Turbo / POCO F5（`marble`，SM7475）的 Linux **6.6.165-4k-marbl
 
 ## 从哪里开始
 
-- **生成内核**　进入 Actions，选择 **Marble 6.6 165 ThinLTO**，在 `main` 上手动运行。一次生成两版。
+- **生成内核**　进入 Actions，选择 `build-marble-66.yml`，在 `release/6.6.167-rootless` 上手动运行。取 `marble66-167-rootless-<提交号>` 产物。
 - **查看源码**　[源码锁定](config/upstream-lock.json)和 [Nova 锁定](config/nova-lock.json)记录上游版本。[源码准备脚本](ci/marble-sources.sh)按顺序应用 [补丁](patches/)，并放入 [驱动](drivers/)、[公共头文件](include/)和[网络实现](net/)。
 - **集成 ROM**　先看[模块布局](config/module-layout-reference.json)、[用户态兼容层](docs/USERSPACE-COMPAT.zh.md)和[需自行提供的厂商文件](docs/VENDOR-INPUTS.zh.md)。Recovery 与 ROM 由各自项目维护。
 
